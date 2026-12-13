@@ -205,4 +205,3 @@ examples/     example scenes (cylinder, lifting cylinder, Rankine bodies, corner
 | nlohmann/json | v3.12.0 |
 | doctest | v2.5.3 |
 | glad | glad2 2.0.8, GL 4.6 core + KHR_debug (generated, committed) |
-
