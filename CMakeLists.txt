@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(PotentialFlowLab
     VERSION 1.1.1
-    DESCRIPTION "Interactive 2D potential-flow simulator"
+    DESCRIPTION "Interactive 2D and 3D potential-flow simulator"
     LANGUAGES C CXX)
 
 if(NOT MSVC)
@@ -29,6 +29,7 @@ include(EmbedResources)
 include(Dependencies)
 
 add_subdirectory(src/core)
+add_subdirectory(src/core3d)
 add_subdirectory(src/render)
 add_subdirectory(src/ui)
 add_subdirectory(src/io)

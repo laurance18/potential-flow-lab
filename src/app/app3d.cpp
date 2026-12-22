@@ -1,0 +1,622 @@
+// app3d.cpp: the 3D mode: its scene, and what it works out and draws every frame. The counterpart of
+// app2d.cpp; the two share the window, the file dialogs and the Help windows.
+#include "app/app_mode.hpp"
+#include "app/app_window.hpp"
+#include "app/platform_win32.hpp"
+#include "core/history.hpp"
+#include "core3d/mesh.hpp"
+#include "core3d/particles.hpp"
+#include "core3d/scene.hpp"
+#include "core3d/streamlines.hpp"
+#include "io/scene3d_io.hpp"
+#include "render/scene3d_renderer.hpp"
+#include "render/shader_sources.hpp"
+#include "ui/main_menu.hpp"
+#include "ui/panels3d.hpp"
+#include "ui/status_bar.hpp"
+#include "ui/style.hpp"
+#include "ui/toolbar.hpp"
+#include "ui/viewport3d.hpp"
+
+#include <GLFW/glfw3.h>
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pfl::flow3d {
+namespace {
+
+constexpr double k_speedScaleFactor = 2.0; // top of the |V| scale, in typical speeds (as in 2D)
+
+// Tracer particles.
+constexpr std::size_t k_particleCount = 3'000;
+constexpr double k_crossingSeconds = 6.0; // at the typical speed a particle crosses the box this fast
+constexpr double k_particleLifetime = 6.0; // seconds before a particle starts again
+constexpr float k_particleSize = 3.0f;    // pixels at 96 dpi
+
+// Sizes of what is drawn, in box diagonals.
+constexpr double k_tubeRadius = 0.0016;
+constexpr double k_arrowSize = 0.016;
+constexpr double k_arrowSpacing = 0.22;
+constexpr double k_pointRadius = 0.0075;
+
+constexpr Color k_boxColor = rgba(74, 80, 98);
+constexpr Color k_wallFill = rgba(150, 165, 200, 46);
+constexpr Color k_wallEdge = rgba(190, 200, 225);
+constexpr Color k_pointColor = rgba(255, 255, 255);
+
+constexpr int k_captureDelayFrames = 3; // so no menu or dialog is in a saved picture
+constexpr int k_batchWarmupFrames = 6;  // so the layout has settled
+constexpr double k_noticeSeconds = 6.0;
+
+// Actions that throw away the current scene, so they may need confirmation first.
+enum class DiscardingAction { None, New, Open, Example, StartScreen, Quit };
+
+class App3D {
+public:
+    App3D(AppWindow& window, CommandLine commandLine);
+    ~App3D();
+    App3D(const App3D&) = delete;
+    App3D& operator=(const App3D&) = delete;
+
+    bool init();
+    ModeResult run();
+
+private:
+    void frame(double dt);
+
+    // Scene management.
+    void handleMenu(const MenuActions& actions);
+    void request(DiscardingAction action);
+    void perform(DiscardingAction action);
+    void openScene();
+    void openExample(const Example3D& example);
+    void saveScene(bool askForPath);
+    void setScene(Scene scene, std::filesystem::path path, const Example3D* example = nullptr);
+    void addElement(ElementKind kind);
+    void removeElement(std::size_t index);
+    void sceneEdited();
+    void commitEdit();
+    void undo();
+    void redo();
+    void showElements(std::vector<SceneElement> elements);
+    void updateTitle();
+    void onCloseRequested();
+
+    // Exports.
+    void exportImage();
+    bool writeImage(const std::filesystem::path& path, std::string& error) const;
+    void captureIfDue();
+    void runBatchStep();
+
+    // Per-frame work.
+    void updateFlow();
+    void buildMeshes();
+    void renderScene(double dt);
+    StatusLine statusLine() const;
+    double animationTimeScale() const;
+    ParticleSettings particleSettings() const;
+
+    AppWindow& m_appWindow;
+    GLFWwindow* m_window;
+    CommandLine m_commandLine;
+    ModeResult m_next; // where to go when this mode ends
+    Scene3DRenderer m_renderer;
+
+    // The scene and what is derived from it.
+    Scene m_scene;
+    FlowModel m_model;
+    double m_referenceSpeed = 0.0;
+    std::vector<StagnationPoint> m_stagnationPoints;
+    std::vector<Streamline> m_streamlines;
+    std::vector<BodySurface> m_bodies;
+    std::optional<double> m_lowestCp; // on the bodies
+    std::optional<double> m_wallLeakage;
+    std::vector<std::string> m_warnings;
+    bool m_flowDirty = true;
+    ParticleSystem m_particles{k_particleCount};
+    bool m_respawnParticles = true;
+
+    std::filesystem::path m_path;
+    const Example3D* m_example = nullptr; // the built-in example shown, until the scene is saved
+    bool m_dirty = false;
+    SnapshotHistory<std::vector<SceneElement>> m_history;
+    bool m_uncommitted = false; // an edit since the last commit to m_history
+
+    // UI state.
+    std::optional<std::size_t> m_selected; // element
+    std::optional<std::size_t> m_reveal;   // open this one in the Elements panel
+    ImVec2 m_viewSize{0.0f, 0.0f};
+    ImVec2 m_viewPos{0.0f, 0.0f};
+    bool m_fitCamera = false; // show the whole region once the size of the view is known
+    HelpWindow m_help;
+    std::string m_notice;
+    double m_noticeUntil = 0.0;
+    DiscardingAction m_pendingAction = DiscardingAction::None;
+    std::size_t m_pendingExample = 0;
+    bool m_confirmDiscard = false;
+    bool m_quitConfirmed = false;
+
+    std::optional<std::filesystem::path> m_imagePath; // a pending File > Export image
+    int m_captureDelay = 0;
+    int m_batchFrames = 0;
+    int m_exitCode = 0;
+};
+
+App3D::App3D(AppWindow& window, CommandLine commandLine)
+    : m_appWindow(window), m_window(window.handle()), m_commandLine(std::move(commandLine)) {
+    glfwSetWindowUserPointer(m_window, this);
+    glfwSetWindowCloseCallback(m_window, [](GLFWwindow* handle) {
+        static_cast<App3D*>(glfwGetWindowUserPointer(handle))->onCloseRequested();
+    });
+}
+
+App3D::~App3D() {
+    glfwSetWindowCloseCallback(m_window, nullptr);
+    glfwSetWindowUserPointer(m_window, nullptr);
+}
+
+bool App3D::init() {
+    if (m_commandLine.exportField || m_commandLine.exportLines || m_commandLine.exportSurface || m_commandLine.exportVideo) {
+        showErrorMessage(m_window, "Command line", "3D scenes can only be exported with --export-image.");
+        return false;
+    }
+    std::string error;
+    if (!m_renderer.init(error)) {
+        showFatalError("Potential Flow Lab - shader error", error);
+        return false;
+    }
+    m_help.setAboutInfo(m_appWindow.about());
+    if (m_commandLine.scene) {
+        Scene3DLoadResult result = loadScene3dFile(*m_commandLine.scene);
+        if (result.scene) {
+            setScene(std::move(*result.scene), *m_commandLine.scene);
+            return true;
+        }
+        showErrorMessage(m_window, "Could not open scene", result.error);
+        if (m_commandLine.batch()) return false;
+    }
+    if (m_commandLine.batch()) setScene(Scene{}, {});
+    else openExample(examples3d().front()); // something to look at rather than an empty box
+    return true;
+}
+
+ModeResult App3D::run() {
+    double dt = 0.0;
+    while (!m_next.next && m_appWindow.nextFrame(dt)) {
+        frame(dt);
+        m_appWindow.present();
+    }
+    m_next.exitCode = m_exitCode;
+    return m_next;
+}
+
+void App3D::frame(double dt) {
+    // The picture must have its size before the UI records a draw command with its texture (resizing makes
+    // a new one). The size is last frame's; a change shows a frame later.
+    const ImVec2 fbScale = ImGui::GetIO().DisplayFramebufferScale;
+    const bool visible = m_renderer.resize(static_cast<int>(m_viewSize.x * fbScale.x), static_cast<int>(m_viewSize.y * fbScale.y));
+    const bool capturing = m_imagePath || m_commandLine.batch();
+    if (!m_appWindow.beginUi(capturing)) return;
+
+    // --- UI -------------------------------------------------------------------------------
+    const double aspect = m_viewSize.y > 0.0f ? static_cast<double>(m_viewSize.x) / m_viewSize.y : 1.4;
+    const MenuState menuState{.canUndo = m_history.canUndo() || m_uncommitted,
+                              .canRedo = m_history.canRedo() && !m_uncommitted,
+                              .canReloadShaders = shaderHotReloadAvailable(),
+                              .aspect = aspect,
+                              .notice = glfwGetTime() < m_noticeUntil ? m_notice : std::string()};
+    const MenuActions actions = drawMenuBar(m_scene, menuState);
+
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImVec2 workPos = viewport->WorkPos;
+    const ImVec2 workSize = viewport->WorkSize;
+    const float statusHeight = statusBarHeight();
+    const float toolWidth = toolbarWidth();
+    const float bodyHeight = std::max(workSize.y - statusHeight, 1.0f);
+    const float panelWidth = elementsPanelWidth(workSize.x - toolWidth);
+    if (const std::optional<ElementKind> kind = drawElementToolbar(workPos, ImVec2(toolWidth, bodyHeight))) addElement(*kind);
+
+    m_viewPos = ImVec2(workPos.x + toolWidth, workPos.y);
+    m_viewSize = ImVec2(std::max(workSize.x - toolWidth - panelWidth, 1.0f), bodyHeight);
+    if (m_fitCamera) {
+        m_scene.view.camera.frame(m_scene.view.box, static_cast<double>(m_viewSize.x) / m_viewSize.y);
+        m_fitCamera = false;
+    }
+    const ViewportContent content{.picture = visible ? static_cast<ImTextureID>(m_renderer.texture()) : ImTextureID{},
+                                  .stagnationPoints = m_stagnationPoints,
+                                  .speedScale = m_scene.view.showStreamlines || m_scene.view.showParticles ? k_speedScaleFactor * m_referenceSpeed : 0.0,
+                                  .lowestCp = m_scene.view.showBodies ? m_lowestCp : std::nullopt,
+                                  .selected = capturing ? std::nullopt : m_selected,
+                                  .controls = !capturing};
+    const ViewportResult view = drawViewport(m_viewPos, m_viewSize, m_scene, m_model, content);
+    if (view.clicked) {
+        m_selected = view.element;
+        m_reveal = view.element;
+    }
+
+    const std::optional<std::size_t> reveal = std::exchange(m_reveal, std::nullopt);
+    const ElementsPanelResult panel = drawElementsPanel(ImVec2(m_viewPos.x + m_viewSize.x, workPos.y), ImVec2(panelWidth, bodyHeight),
+                                                        m_scene, m_model, m_bodies, m_selected, reveal);
+    if (panel.selected) m_selected = panel.selected;
+    if (panel.edited) sceneEdited();
+    if (panel.remove) removeElement(*panel.remove);
+    if (m_selected && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+        !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+        removeElement(*m_selected);
+    }
+
+    handleMenu(actions);
+    m_help.draw();
+    if (m_confirmDiscard) {
+        openDiscardChangesDialog();
+        m_confirmDiscard = false;
+    }
+    if (const std::optional<bool> discard = drawDiscardChangesDialog()) {
+        if (*discard) perform(m_pendingAction);
+        m_pendingAction = DiscardingAction::None;
+    }
+    drawStatusLine(ImVec2(workPos.x, workPos.y + bodyHeight), ImVec2(workSize.x, statusHeight), statusLine());
+    commitEdit();
+    ImGui::Render();
+
+    // --- Flow and screen ------------------------------------------------------------------
+    if (m_flowDirty) updateFlow();
+    if (visible) renderScene(dt);
+    m_appWindow.renderUi();
+
+    // The back buffer now holds this frame; exports read it before it is swapped.
+    captureIfDue();
+    runBatchStep();
+}
+
+void App3D::handleMenu(const MenuActions& actions) {
+    if (actions.quit) request(DiscardingAction::Quit);
+    if (actions.startScreen) request(DiscardingAction::StartScreen);
+    if (actions.new2dWindow && !openAnotherWindow(AppMode::Flow2D)) {
+        showErrorMessage(m_window, k_appName, "Could not open another window.");
+    }
+    if (actions.newScene) request(DiscardingAction::New);
+    if (actions.open) request(DiscardingAction::Open);
+    if (actions.example) {
+        m_pendingExample = *actions.example;
+        request(DiscardingAction::Example);
+    }
+    if (actions.save || actions.saveAs) saveScene(actions.saveAs);
+    if (actions.exportImage) exportImage();
+    if (actions.undo) undo();
+    if (actions.redo) redo();
+    if (actions.clearAll) {
+        m_scene.elements.clear();
+        m_selected.reset();
+        sceneEdited();
+    }
+    if (actions.viewChanged) {
+        m_dirty = true;
+        m_flowDirty = true;
+        m_respawnParticles = true;
+        updateTitle();
+    }
+    if (actions.helpGuide) m_help.openGuide();
+    if (actions.helpAbout) m_help.openAbout();
+    if (actions.reloadShaders) {
+        std::string error;
+        logMessage(m_renderer.reloadShaders(error) ? "Shaders reloaded"
+                                                   : "Shader reload failed; keeping the previous programs.\n" + error);
+    }
+}
+
+void App3D::request(DiscardingAction action) {
+    if (m_dirty) {
+        m_pendingAction = action;
+        m_confirmDiscard = true;
+    } else {
+        perform(action);
+    }
+}
+
+void App3D::perform(DiscardingAction action) {
+    switch (action) {
+    case DiscardingAction::New: setScene(Scene{}, {}); break;
+    case DiscardingAction::Open: openScene(); break;
+    case DiscardingAction::Example: openExample(examples3d()[m_pendingExample]); break;
+    case DiscardingAction::StartScreen: m_next.next = AppMode::StartScreen; break;
+    case DiscardingAction::Quit:
+        m_quitConfirmed = true;
+        glfwSetWindowShouldClose(m_window, GLFW_TRUE);
+        break;
+    case DiscardingAction::None: break;
+    }
+}
+
+void App3D::openScene() {
+    const std::optional<std::filesystem::path> path = showOpenSceneDialog(m_window);
+    if (!path) return;
+    if (sceneFileKind(*path) == SceneFileKind::Flow2D) { // the 2D mode opens it
+        m_next = {.next = AppMode::Flow2D, .scene = *path};
+        return;
+    }
+    Scene3DLoadResult result = loadScene3dFile(*path);
+    if (!result.scene) {
+        showErrorMessage(m_window, "Could not open scene", result.error);
+        return;
+    }
+    setScene(std::move(*result.scene), *path);
+}
+
+// Loaded as an untitled scene, so that Save asks where to put it rather than overwriting anything.
+void App3D::openExample(const Example3D& example) {
+    Scene3DLoadResult result = loadExample3d(example);
+    if (!result.scene) {
+        showErrorMessage(m_window, "Could not open example", result.error);
+        return;
+    }
+    setScene(std::move(*result.scene), {}, &example);
+    m_fitCamera = true;
+}
+
+void App3D::saveScene(bool askForPath) {
+    std::filesystem::path path = m_path;
+    if (askForPath || path.empty()) {
+        const std::filesystem::path suggested = !path.empty()          ? path
+                                                : m_example != nullptr ? std::filesystem::path(m_example->file)
+                                                                       : std::filesystem::path("scene3d.json");
+        const std::optional<std::filesystem::path> chosen = showSaveSceneDialog(m_window, suggested);
+        if (!chosen) return;
+        path = *chosen;
+    }
+    std::string error;
+    if (!saveScene3dFile(m_scene, path, error)) {
+        showErrorMessage(m_window, "Could not save scene", error);
+        return;
+    }
+    m_path = path;
+    m_example = nullptr;
+    m_dirty = false;
+    updateTitle();
+}
+
+void App3D::setScene(Scene scene, std::filesystem::path path, const Example3D* example) {
+    m_scene = std::move(scene);
+    m_path = std::move(path);
+    m_example = example;
+    m_dirty = false;
+    m_selected.reset();
+    m_reveal.reset();
+    m_history.reset(m_scene.elements);
+    m_uncommitted = false;
+    m_flowDirty = true;
+    m_respawnParticles = true;
+    updateTitle();
+}
+
+// Ready to be moved in the Elements panel: a wall is the floor of the region, a source or doublet is in the
+// middle or, if that is taken, beside what is there. The free stream has no place.
+void App3D::addElement(ElementKind kind) {
+    const Box3& box = m_scene.view.box;
+    Vec3 position = box.center();
+    if (kind != ElementKind::Wall) {
+        const double spacing = 0.2 * box.size().y;
+        const auto taken = [&] {
+            return std::ranges::any_of(m_scene.elements, [&](const SceneElement& element) {
+                const std::optional<Vec3> anchor = anchorPoint(element);
+                return kindOf(element) != ElementKind::Wall && anchor && length(*anchor - position) < 0.5 * spacing;
+            });
+        };
+        while (taken() && position.y + spacing < box.max.y) position.y += spacing;
+    }
+    SceneElement element = defaultElement(kind, position);
+    if (auto* wall = std::get_if<SymmetryPlane>(&element)) wall->point = {position.x, position.y, box.min.z};
+    m_scene.elements.push_back(std::move(element));
+    m_selected = m_scene.elements.size() - 1;
+    m_reveal = m_selected;
+    sceneEdited();
+}
+
+void App3D::removeElement(std::size_t index) {
+    if (index >= m_scene.elements.size()) return;
+    m_scene.elements.erase(m_scene.elements.begin() + static_cast<std::ptrdiff_t>(index));
+    m_selected.reset();
+    sceneEdited();
+}
+
+void App3D::sceneEdited() {
+    m_dirty = true;
+    m_uncommitted = true;
+    m_flowDirty = true;
+    updateTitle();
+}
+
+// Edits go into the undo history once they are finished, so a whole drag is one step.
+void App3D::commitEdit() {
+    if (!m_uncommitted || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
+    m_history.commit(m_scene.elements);
+    m_uncommitted = false;
+}
+
+void App3D::undo() {
+    if (ImGui::IsAnyItemActive()) return; // let go of the drag first
+    if (std::optional<std::vector<SceneElement>> previous = m_history.undo(m_scene.elements)) showElements(std::move(*previous));
+    m_uncommitted = false;
+}
+
+void App3D::redo() {
+    if (ImGui::IsAnyItemActive()) return;
+    if (std::optional<std::vector<SceneElement>> next = m_history.redo(m_scene.elements)) showElements(std::move(*next));
+    m_uncommitted = false;
+}
+
+void App3D::showElements(std::vector<SceneElement> elements) {
+    m_scene.elements = std::move(elements);
+    if (m_selected && *m_selected >= m_scene.elements.size()) m_selected.reset();
+    m_dirty = true;
+    m_flowDirty = true;
+    updateTitle();
+}
+
+void App3D::updateTitle() {
+    const std::string name = !m_path.empty()        ? m_path.filename().string()
+                             : m_example != nullptr ? std::string(m_example->title) + " (example)"
+                                                    : std::string("Untitled");
+    m_appWindow.setTitle(name + (m_dirty ? "*" : "") + " - " + k_appName + " 3D");
+}
+
+void App3D::onCloseRequested() {
+    if (m_quitConfirmed || !m_dirty) return;
+    glfwSetWindowShouldClose(m_window, GLFW_FALSE);
+    request(DiscardingAction::Quit);
+}
+
+void App3D::exportImage() {
+    const std::filesystem::path name = !m_path.empty() ? m_path : m_example != nullptr ? std::filesystem::path(m_example->file) : std::filesystem::path("flow3d");
+    m_imagePath = showSavePngDialog(m_window, std::filesystem::path(name).replace_extension(".png"));
+    m_captureDelay = k_captureDelayFrames;
+}
+
+bool App3D::writeImage(const std::filesystem::path& path, std::string& error) const {
+    int width = 0;
+    int height = 0;
+    const std::vector<std::uint8_t> pixels = m_appWindow.readPixels(m_viewPos, m_viewSize, width, height, error);
+    return !pixels.empty() && writePng(path, width, height, pixels.data(), error);
+}
+
+void App3D::captureIfDue() {
+    if (!m_imagePath || --m_captureDelay > 0) return;
+    std::string error;
+    if (writeImage(*m_imagePath, error)) {
+        m_notice = "Saved " + m_imagePath->filename().string();
+        m_noticeUntil = glfwGetTime() + k_noticeSeconds;
+    } else {
+        showErrorMessage(m_window, "Could not export image", error);
+    }
+    m_imagePath.reset();
+}
+
+void App3D::runBatchStep() {
+    if (!m_commandLine.batch() || ++m_batchFrames != k_batchWarmupFrames) return;
+    std::string error;
+    if (!writeImage(*m_commandLine.exportImage, error)) {
+        logMessage("Could not export the image to " + m_commandLine.exportImage->string() + ": " + error);
+        m_exitCode = 1;
+    }
+    m_quitConfirmed = true;
+    glfwSetWindowShouldClose(m_window, GLFW_TRUE);
+}
+
+// Flow time per second on screen: at the typical speed a particle crosses the box in k_crossingSeconds.
+double App3D::animationTimeScale() const { return m_scene.view.box.size().x / (k_crossingSeconds * m_referenceSpeed); }
+
+ParticleSettings App3D::particleSettings() const {
+    const double diagonal = m_scene.view.box.diagonal();
+    return {.box = m_scene.view.box, .maxAge = k_particleLifetime * animationTimeScale(), .maxStepLength = diagonal / 300.0, .guard = diagonal / 200.0};
+}
+
+void App3D::updateFlow() {
+    m_flowDirty = false;
+    const ViewSettings& view = m_scene.view;
+    m_model = buildFlowModel(m_scene);
+    m_warnings = sceneWarnings(m_scene, m_model);
+    m_wallLeakage = wallLeakage(m_model.field, view.box);
+    m_referenceSpeed = typicalSpeed(m_model.field, view.box);
+    m_stagnationPoints = findStagnationPoints(m_model.field, view.box, m_referenceSpeed);
+    m_streamlines.clear();
+    if (view.showStreamlines) {
+        m_streamlines = computeStreamlines(
+            m_model.field, {.box = view.box, .pattern = view.seeds, .density = view.density, .sheetOffset = view.sheetOffset},
+            m_referenceSpeed);
+    }
+    m_bodies = findBodies(m_model.field, m_stagnationPoints, view.box);
+    m_lowestCp.reset();
+    for (const BodySurface& body : m_bodies) {
+        const double lowest = pressureCoefficient(body.maxSpeed, m_model.freeStreamSpeed);
+        m_lowestCp = std::min(m_lowestCp.value_or(-0.25), lowest);
+    }
+    buildMeshes();
+}
+
+void App3D::buildMeshes() {
+    const ViewSettings& view = m_scene.view;
+    const double diagonal = view.box.diagonal();
+    const double top = std::max(k_speedScaleFactor * m_referenceSpeed, 1e-12);
+    const auto lineColor = [top](double speed) { return speedColor(speed / top); };
+
+    Mesh opaque;
+    for (const Streamline& line : m_streamlines) {
+        addTube(opaque, line, k_tubeRadius * diagonal, lineColor);
+        if (view.showArrows) addArrows(opaque, line, k_arrowSpacing * diagonal, k_arrowSize * diagonal, lineColor);
+    }
+    if (view.showBodies && m_lowestCp) {
+        const auto bodyColor = [this](double speed) {
+            return static_cast<Color>(pressureColor(pressureCoefficient(speed, m_model.freeStreamSpeed), *m_lowestCp));
+        };
+        for (const BodySurface& body : m_bodies) addBody(opaque, body, m_model.field, bodyColor);
+    }
+    if (view.showStagnationPoints) {
+        for (const StagnationPoint& p : m_stagnationPoints) addBall(opaque, p.position, k_pointRadius * diagonal, k_pointColor);
+    }
+
+    Mesh translucent;
+    std::vector<LineVertex> lines;
+    if (view.showAxes) {
+        // The 12 edges of the region: corner i has x, y and z at the maximum where bits 0, 1 and 2 are set.
+        const auto corners = view.box.corners();
+        for (unsigned i = 0; i < 8; ++i) {
+            for (unsigned bit = 1; bit < 8; bit <<= 1) {
+                if ((i & bit) == 0) addLine(lines, corners[i], corners[i | bit], k_boxColor);
+            }
+        }
+    }
+    for (const SymmetryPlane& wall : m_model.field.walls) {
+        const std::vector<Vec3> outline = wallOutline(wall, view.box);
+        if (outline.size() < 3) continue;
+        addPolygon(translucent, outline, wall.normal.unit(), k_wallFill);
+        for (std::size_t i = 0; i < outline.size(); ++i) addLine(lines, outline[i], outline[(i + 1) % outline.size()], k_wallEdge);
+    }
+    m_renderer.setOpaque(opaque);
+    m_renderer.setTranslucent(translucent);
+    m_renderer.setLines(lines);
+}
+
+void App3D::renderScene(double dt) {
+    const ViewSettings& view = m_scene.view;
+    const bool particles = view.showParticles && m_referenceSpeed > 0.0;
+    if (particles) {
+        const ParticleSettings settings = particleSettings();
+        if (std::exchange(m_respawnParticles, false)) m_particles.respawnAll(m_model.field, settings);
+        m_particles.step(m_model.field, dt * animationTimeScale(), settings);
+        m_renderer.setParticles(m_particles.particles());
+    }
+    const ImVec2 fbScale = ImGui::GetIO().DisplayFramebufferScale;
+    m_renderer.render({.camera = view.camera,
+                       .sceneRadius = length(view.camera.target - view.box.center()) + 0.75 * view.box.diagonal(),
+                       .particles = particles,
+                       .particleSpeedScale = static_cast<float>(1.0 / std::max(k_speedScaleFactor * m_referenceSpeed, 1e-12)),
+                       .particleSize = k_particleSize * uiScale() * fbScale.x});
+}
+
+StatusLine App3D::statusLine() const {
+    return {.streamlines = m_streamlines.size(),
+            .stagnationPoints = m_stagnationPoints.size(),
+            .wallLeakage = m_wallLeakage,
+            .warnings = m_warnings};
+}
+
+} // namespace
+} // namespace pfl::flow3d
+
+namespace pfl {
+
+ModeResult runFlow3D(AppWindow& window, const CommandLine& commandLine) {
+    flow3d::App3D app(window, commandLine);
+    if (!app.init()) return {.next = std::nullopt, .scene = std::nullopt, .exitCode = 1};
+    return app.run();
+}
+
+} // namespace pfl

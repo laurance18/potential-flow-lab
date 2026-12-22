@@ -1,0 +1,195 @@
+#include "core3d/mesh.hpp"
+
+#include <algorithm>
+#include <numbers>
+
+namespace pfl::flow3d {
+namespace {
+
+constexpr int k_tubeSides = 6;
+constexpr int k_coneSides = 12;
+constexpr double k_bendCosine = 0.9994; // a tube gets a new ring where it has turned by 2 degrees ...
+constexpr double k_longestPiece = 8.0;  // ... or after this many radii, so its colour can change
+constexpr Color k_capColor = rgba(92, 98, 112);
+
+std::uint32_t addVertex(Mesh& mesh, Vec3 p, Vec3 n, Color color) {
+    const auto f = [](double v) { return static_cast<float>(v); };
+    mesh.vertices.push_back({{f(p.x), f(p.y), f(p.z)}, {f(n.x), f(n.y), f(n.z)}, color});
+    return static_cast<std::uint32_t>(mesh.vertices.size() - 1);
+}
+
+void addTriangle(Mesh& mesh, std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+    mesh.indices.insert(mesh.indices.end(), {a, b, c});
+}
+
+} // namespace
+
+Color speedColor(double t) {
+    constexpr double c[4][3] = {{38, 89, 242}, {51, 217, 230}, {242, 230, 77}, {255, 89, 51}};
+    const double x = 3.0 * std::clamp(std::isnan(t) ? 0.0 : t, 0.0, 1.0);
+    const int i = std::min(static_cast<int>(x), 2);
+    const auto channel = [&](int k) { return static_cast<unsigned>(std::lround(c[i][k] + (c[i + 1][k] - c[i][k]) * (x - i))); };
+    return rgba(channel(0), channel(1), channel(2));
+}
+
+void addTube(Mesh& mesh, const Streamline& line, double radius, const std::function<Color(double)>& color) {
+    const std::size_t count = line.points.size();
+    if (count < 2) return;
+    Vec3 tangent = normalized(line.points[1] - line.points[0]);
+    Vec3 u = frameAround(tangent).first;
+    Vec3 lastPoint = line.points[0];
+    std::uint32_t previous = 0;
+    bool first = true;
+    for (std::size_t i = 0; i < count; ++i) {
+        const Vec3 p = line.points[i];
+        const Vec3 direction = normalized(line.points[std::min(i + 1, count - 1)] - line.points[i > 0 ? i - 1 : 0], tangent);
+        const bool needed = i == 0 || i + 1 == count || dot(direction, tangent) < k_bendCosine ||
+                            length(p - lastPoint) > k_longestPiece * radius;
+        if (!needed) continue;
+        // Carry the frame along without twisting it.
+        tangent = direction;
+        u = normalized(u - tangent * dot(u, tangent), frameAround(tangent).first);
+        const Vec3 v = cross(tangent, u);
+        lastPoint = p;
+        const Color c = color(line.speeds[i]);
+        const auto ring = static_cast<std::uint32_t>(mesh.vertices.size());
+        for (int k = 0; k < k_tubeSides; ++k) {
+            const double angle = 2.0 * std::numbers::pi * k / k_tubeSides;
+            const Vec3 n = u * std::cos(angle) + v * std::sin(angle);
+            addVertex(mesh, p + n * radius, n, c);
+        }
+        if (!first) {
+            for (std::uint32_t k = 0; k < k_tubeSides; ++k) {
+                const std::uint32_t next = (k + 1) % k_tubeSides;
+                addTriangle(mesh, previous + k, previous + next, ring + next);
+                addTriangle(mesh, previous + k, ring + next, ring + k);
+            }
+        }
+        previous = ring;
+        first = false;
+    }
+}
+
+void addArrows(Mesh& mesh, const Streamline& line, double spacing, double size, const std::function<Color(double)>& color) {
+    if (!(spacing > 0.0)) return;
+    double travelled = 0.0;
+    double next = 0.5 * spacing;
+    for (std::size_t i = 1; i < line.points.size(); ++i) {
+        const Vec3 step = line.points[i] - line.points[i - 1];
+        travelled += length(step);
+        if (travelled < next) continue;
+        const Vec3 direction = normalized(step);
+        addCone(mesh, line.points[i] + direction * (0.5 * size), direction, size, 0.36 * size, color(line.speeds[i]));
+        while (next <= travelled) next += spacing;
+    }
+}
+
+void addCone(Mesh& mesh, Vec3 tip, Vec3 direction, double height, double radius, Color color) {
+    const auto [u, v] = frameAround(direction);
+    const Vec3 base = tip - direction * height;
+    const std::uint32_t middle = addVertex(mesh, base, -direction, color);
+    const auto ring = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (int k = 0; k < k_coneSides; ++k) {
+        const double angle = 2.0 * std::numbers::pi * k / k_coneSides;
+        const Vec3 out = u * std::cos(angle) + v * std::sin(angle);
+        const Vec3 n = normalized(out * height + direction * radius);
+        addVertex(mesh, tip, n, color);
+        addVertex(mesh, base + out * radius, n, color);
+        addVertex(mesh, base + out * radius, -direction, color);
+    }
+    for (std::uint32_t k = 0; k < k_coneSides; ++k) {
+        const std::uint32_t next = (k + 1) % k_coneSides;
+        addTriangle(mesh, ring + 3 * k, ring + 3 * k + 1, ring + 3 * next + 1);
+        addTriangle(mesh, middle, ring + 3 * next + 2, ring + 3 * k + 2);
+    }
+}
+
+void addBall(Mesh& mesh, Vec3 center, double radius, Color color) {
+    constexpr int rings = 8; // pole to pole
+    constexpr int sides = 2 * rings;
+    const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (int ring = 0; ring <= rings; ++ring) {
+        const double polar = std::numbers::pi * ring / rings;
+        for (int side = 0; side < sides; ++side) {
+            const double angle = 2.0 * std::numbers::pi * side / sides;
+            const Vec3 n{std::sin(polar) * std::cos(angle), std::sin(polar) * std::sin(angle), std::cos(polar)};
+            addVertex(mesh, center + n * radius, n, color);
+        }
+    }
+    const auto at = [first](int ring, int side) { return first + static_cast<std::uint32_t>(ring * sides + side % sides); };
+    for (int ring = 0; ring < rings; ++ring) {
+        for (int side = 0; side < sides; ++side) {
+            addTriangle(mesh, at(ring, side), at(ring + 1, side), at(ring + 1, side + 1));
+            addTriangle(mesh, at(ring, side), at(ring + 1, side + 1), at(ring, side + 1));
+        }
+    }
+}
+
+void addBody(Mesh& mesh, const BodySurface& body, const FlowField& field, const std::function<Color(double)>& color) {
+    // Normals: the sum of the normals of the triangles round each point, which all face the same way
+    // because every ring runs the same way round. The nose decides which way is out.
+    std::vector<Vec3> normals(body.points.size());
+    const auto point = [&](std::size_t ring, std::size_t line) { return body.points[body.index(ring, line)]; };
+    for (std::size_t ring = 0; ring + 1 < body.rings; ++ring) {
+        for (std::size_t line = 0; line < body.lines; ++line) {
+            const Vec3 n = cross(point(ring + 1, line + 1) - point(ring, line), point(ring + 1, line) - point(ring, line + 1));
+            for (const std::size_t r : {ring, ring + 1}) {
+                for (const std::size_t l : {line, line + 1}) normals[body.index(r, l)] += n;
+            }
+        }
+    }
+    Vec3 nose;
+    for (std::size_t line = 0; line < body.lines; ++line) nose += normals[line];
+    const double outwards = dot(nose, body.upstream) >= 0.0 ? 1.0 : -1.0;
+
+    const double tolerance = 1e-6 * length(body.rear - body.front);
+    const std::uint32_t front = addVertex(mesh, body.front, body.upstream, color(0.0));
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (std::size_t i = 0; i < body.points.size(); ++i) {
+        // The last ring of a closed body is a single point, whose triangles have no area.
+        const bool pole = body.closed && i >= (body.rings - 1) * body.lines;
+        const Vec3 fallback = pole ? normalized(body.rear - body.front) : body.upstream;
+        addVertex(mesh, body.points[i], pole ? fallback : normalized(normals[i] * outwards, fallback), color(body.speeds[i]));
+    }
+    // Lines never cross a wall, so a piece is on one side of it: its middle tells which.
+    const auto visible = [&](std::initializer_list<Vec3> corners) {
+        Vec3 sum;
+        for (const Vec3 c : corners) sum += c;
+        return field.inDomain(sum / static_cast<double>(corners.size()), tolerance);
+    };
+    const auto id = [&](std::size_t ring, std::size_t line) { return base + static_cast<std::uint32_t>(body.index(ring, line)); };
+    for (std::size_t line = 0; line < body.lines; ++line) {
+        if (visible({body.front, point(0, line), point(0, line + 1)})) addTriangle(mesh, front, id(0, line), id(0, line + 1));
+        for (std::size_t ring = 0; ring + 1 < body.rings; ++ring) {
+            if (!visible({point(ring, line), point(ring, line + 1), point(ring + 1, line), point(ring + 1, line + 1)})) continue;
+            addTriangle(mesh, id(ring, line), id(ring + 1, line), id(ring + 1, line + 1));
+            addTriangle(mesh, id(ring, line), id(ring + 1, line + 1), id(ring, line + 1));
+        }
+    }
+    if (body.closed) return;
+
+    const Vec3 downstream = normalized(body.rear - body.front);
+    const std::size_t end = body.rings - 1;
+    const std::uint32_t middle = addVertex(mesh, body.rear, downstream, k_capColor);
+    const auto rim = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (std::size_t line = 0; line < body.lines; ++line) addVertex(mesh, point(end, line), downstream, k_capColor);
+    for (std::size_t line = 0; line < body.lines; ++line) {
+        if (!visible({body.rear, point(end, line), point(end, line + 1)})) continue;
+        addTriangle(mesh, middle, rim + static_cast<std::uint32_t>(line), rim + static_cast<std::uint32_t>((line + 1) % body.lines));
+    }
+}
+
+void addPolygon(Mesh& mesh, const std::vector<Vec3>& corners, Vec3 normal, Color color) {
+    if (corners.size() < 3) return;
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (const Vec3 p : corners) addVertex(mesh, p, normal, color);
+    for (std::uint32_t i = 1; i + 1 < corners.size(); ++i) addTriangle(mesh, base, base + i, base + i + 1);
+}
+
+void addLine(std::vector<LineVertex>& lines, Vec3 a, Vec3 b, Color color) {
+    const auto f = [](double v) { return static_cast<float>(v); };
+    lines.push_back({{f(a.x), f(a.y), f(a.z)}, color});
+    lines.push_back({{f(b.x), f(b.y), f(b.z)}, color});
+}
+
+} // namespace pfl::flow3d

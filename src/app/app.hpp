@@ -1,4 +1,4 @@
-// app.hpp: application lifetime: window + GL context, ImGui, main loop, orderly shutdown.
+// app.hpp: the whole program: opens the window and runs one screen after another in it.
 #pragma once
 
 namespace pfl {

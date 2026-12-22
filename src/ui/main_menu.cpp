@@ -252,6 +252,10 @@ MainMenuActions drawMainMenu(const Scene& scene, PlotSettings& plot, const MainM
             ImGui::SetItemTooltip("Remove every element and dye rake but keep the view and plot settings.");
             ImGui::Separator();
             if (canReloadShaders && ImGui::MenuItem("Reload shaders", "Ctrl+R")) actions.reloadShaders = true;
+            if (ImGui::MenuItem("New 3D window")) actions.new3dWindow = true;
+            ImGui::SetItemTooltip("Open the 3D mode in a second window, next to this one.");
+            if (ImGui::MenuItem("Start screen")) actions.startScreen = true;
+            ImGui::SetItemTooltip("Close this scene and go back to the choice between 2D and 3D.");
             if (ImGui::MenuItem("Quit", "Alt+F4")) actions.quit = true;
             ImGui::EndMenu();
         }

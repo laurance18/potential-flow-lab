@@ -1,0 +1,248 @@
+#include "io/scene3d_io.hpp"
+
+#include "embedded_resources.hpp"
+#include "io/data_export.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <fstream>
+#include <numbers>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+namespace pfl {
+namespace flow3d {
+namespace {
+
+using nlohmann::json;
+
+constexpr const char* k_format2d = "pfl-scene";
+constexpr const char* k_format3d = "pfl-scene-3d";
+constexpr int k_version = 1;
+constexpr double k_degrees = 180.0 / std::numbers::pi;
+constexpr int k_maxDensity = 40; // lines across the box
+
+constexpr std::array<std::pair<SeedPattern, const char*>, 3> k_seedPatterns = {
+    {{SeedPattern::Grid, "grid"}, {SeedPattern::HorizontalSheet, "horizontal"}, {SeedPattern::VerticalSheet, "vertical"}}};
+
+// Keep in step with the files listed in src/io/CMakeLists.txt.
+constexpr Example3D k_examples[] = {
+    {"sphere.json", "Sphere",
+     "Uniform flow V∞ = 1 and a doublet μ = 2π: a sphere of radius R = (μ/2πV∞)^(1/3) = 1.\n"
+     "The flow is 1.5 V∞ round its middle (2 V∞ on a cylinder), where Cp = -1.25."},
+    {"rankine_half_body.json", "Rankine half-body",
+     "Uniform flow V∞ = 1 and a source Λ = 4π at (-2, 0, 0).\n"
+     "The nose is √(Λ/4πV∞) = 1 ahead of the source; far downstream the radius is √(Λ/πV∞) = 2."},
+    {"rankine_ovoid.json", "Rankine ovoid",
+     "Uniform flow V∞ = 1, a source Λ = 5 at (-1.5, 0, 0) and an equal sink at (1.5, 0, 0): a closed body."},
+    {"sphere_over_ground.json", "Sphere over the ground",
+     "A sphere close to a symmetry wall. Its image on the other side speeds the flow up in the gap,\n"
+     "so the pressure is lowest underneath."},
+    {"two_spheres.json", "Two spheres side by side",
+     "Two doublets across the stream. The flow is fastest between them. Each one disturbs the other,\n"
+     "so the bodies are only nearly spheres."},
+    {"source_and_sink.json", "Source and sink", "A source Λ = 4π and an equal sink, without a stream."},
+};
+
+json directionToJson(json j, Direction d) {
+    j["azimuth_deg"] = d.azimuth * k_degrees;
+    j["elevation_deg"] = d.elevation * k_degrees;
+    return j;
+}
+
+json elementToJson(const SceneElement& element) {
+    if (const auto* e = std::get_if<UniformFlow>(&element)) {
+        return directionToJson({{"type", "uniform"}, {"speed", e->speed}}, e->direction);
+    }
+    if (const auto* e = std::get_if<PointSource>(&element)) {
+        return {{"type", "source"}, {"strength", e->strength}, {"x", e->position.x}, {"y", e->position.y}, {"z", e->position.z}};
+    }
+    if (const auto* e = std::get_if<PointDoublet>(&element)) {
+        return directionToJson({{"type", "doublet"}, {"strength", e->strength}, {"x", e->position.x}, {"y", e->position.y}, {"z", e->position.z}},
+                               e->axis);
+    }
+    const auto& e = std::get<SymmetryPlane>(element);
+    return directionToJson({{"type", "wall"}, {"x", e.point.x}, {"y", e.point.y}, {"z", e.point.z}}, e.normal);
+}
+
+// Throws json exceptions (missing keys, wrong types) or std::runtime_error for an unknown type.
+SceneElement elementFromJson(const json& j) {
+    const std::string type = j.at("type").get<std::string>();
+    const auto num = [&j](const char* key) { return j.at(key).get<double>(); };
+    const auto point = [&num] { return Vec3{num("x"), num("y"), num("z")}; };
+    const auto direction = [&num] { return Direction{num("azimuth_deg") / k_degrees, num("elevation_deg") / k_degrees}; };
+    if (type == "uniform") return UniformFlow{.speed = num("speed"), .direction = direction()};
+    if (type == "source") return PointSource{.strength = num("strength"), .position = point()};
+    if (type == "doublet") return PointDoublet{.strength = num("strength"), .position = point(), .axis = direction()};
+    if (type == "wall") return SymmetryPlane{.point = point(), .normal = direction()};
+    throw std::runtime_error("unknown element type \"" + type + "\"");
+}
+
+json viewToJson(const ViewSettings& v) {
+    const char* seeds = "grid";
+    for (const auto& [value, name] : k_seedPatterns) {
+        if (value == v.seeds) seeds = name;
+    }
+    return {{"x_min", v.box.min.x},
+            {"x_max", v.box.max.x},
+            {"y_min", v.box.min.y},
+            {"y_max", v.box.max.y},
+            {"z_min", v.box.min.z},
+            {"z_max", v.box.max.z},
+            {"camera",
+             {{"x", v.camera.target.x},
+              {"y", v.camera.target.y},
+              {"z", v.camera.target.z},
+              {"azimuth_deg", v.camera.azimuth * k_degrees},
+              {"elevation_deg", v.camera.elevation * k_degrees},
+              {"distance", v.camera.distance},
+              {"orthographic", v.camera.orthographic}}},
+            {"streamline_seeds", seeds},
+            {"streamline_density", v.density},
+            {"sheet_offset", v.sheetOffset},
+            {"streamlines", v.showStreamlines},
+            {"arrows", v.showArrows},
+            {"bodies", v.showBodies},
+            {"particles", v.showParticles},
+            {"stagnation_points", v.showStagnationPoints},
+            {"show_images", v.showImages},
+            {"axes", v.showAxes}};
+}
+
+// Missing keys keep their defaults. Without a camera, the view is framed when it is first drawn, so a
+// hand-written file needs none.
+ViewSettings viewFromJson(const json& j) {
+    ViewSettings v;
+    v.box.min = {j.value("x_min", v.box.min.x), j.value("y_min", v.box.min.y), j.value("z_min", v.box.min.z)};
+    v.box.max = {j.value("x_max", v.box.max.x), j.value("y_max", v.box.max.y), j.value("z_max", v.box.max.z)};
+    if (j.contains("camera")) {
+        const json& c = j.at("camera");
+        v.camera.target = {c.value("x", 0.0), c.value("y", 0.0), c.value("z", 0.0)};
+        v.camera.azimuth = c.value("azimuth_deg", v.camera.azimuth * k_degrees) / k_degrees;
+        v.camera.elevation = c.value("elevation_deg", v.camera.elevation * k_degrees) / k_degrees;
+        v.camera.distance = c.value("distance", v.camera.distance);
+        v.camera.orthographic = c.value("orthographic", v.camera.orthographic);
+    } else {
+        v.camera.frame(v.box, 1.4);
+    }
+    if (j.contains("streamline_seeds")) {
+        const std::string name = j.at("streamline_seeds").get<std::string>();
+        const auto known = std::ranges::find(k_seedPatterns, name, [](const auto& entry) { return std::string(entry.second); });
+        if (known == k_seedPatterns.end()) throw std::runtime_error("unknown streamline_seeds \"" + name + "\"");
+        v.seeds = known->first;
+    }
+    v.density = j.value("streamline_density", v.density);
+    v.sheetOffset = j.value("sheet_offset", v.sheetOffset);
+    v.showStreamlines = j.value("streamlines", v.showStreamlines);
+    v.showArrows = j.value("arrows", v.showArrows);
+    v.showBodies = j.value("bodies", v.showBodies);
+    v.showParticles = j.value("particles", v.showParticles);
+    v.showStagnationPoints = j.value("stagnation_points", v.showStagnationPoints);
+    v.showImages = j.value("show_images", v.showImages);
+    v.showAxes = j.value("axes", v.showAxes);
+    return v;
+}
+
+void checkView(const ViewSettings& v) {
+    const Vec3 size = v.box.size();
+    if (!isFinite(v.box.min) || !isFinite(v.box.max) || !(size.x > 0.0 && size.y > 0.0 && size.z > 0.0)) {
+        throw std::runtime_error("the limits must be finite, each minimum below its maximum");
+    }
+    const Camera& c = v.camera;
+    if (!isFinite(c.target) || !std::isfinite(c.azimuth) || !(std::abs(c.elevation) <= 1.6) || !(c.distance > 0.0) ||
+        !std::isfinite(c.distance)) {
+        throw std::runtime_error("the camera's distance must be positive and its elevation between -90 and 90 degrees");
+    }
+    if (v.density < 1 || v.density > k_maxDensity || !std::isfinite(v.sheetOffset)) {
+        throw std::runtime_error("streamline_density must be from 1 to " + std::to_string(k_maxDensity) + " and sheet_offset finite");
+    }
+}
+
+std::optional<std::string> readFile(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+} // namespace
+} // namespace flow3d
+
+using nlohmann::json;
+
+std::string scene3dToJson(const flow3d::Scene& scene) {
+    json elements = json::array();
+    for (const flow3d::SceneElement& e : scene.elements) elements.push_back(flow3d::elementToJson(e));
+    const json doc = {{"format", flow3d::k_format3d}, {"version", flow3d::k_version}, {"elements", elements}, {"view", flow3d::viewToJson(scene.view)}};
+    return doc.dump(2);
+}
+
+Scene3DLoadResult scene3dFromJson(std::string_view text) {
+    const json doc = json::parse(text, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object()) return {.scene = std::nullopt, .error = "The file is not valid JSON."};
+    try {
+        if (doc.value("format", std::string{}) != flow3d::k_format3d) {
+            return {.scene = std::nullopt,
+                    .error = "The file is not a 3D Potential Flow Lab scene (missing \"format\": \"pfl-scene-3d\")."};
+        }
+        if (const int version = doc.value("version", 0); version != flow3d::k_version) {
+            return {.scene = std::nullopt, .error = "Unsupported scene version " + std::to_string(version) + " (this program reads version " +
+                                                    std::to_string(flow3d::k_version) + ")."};
+        }
+        flow3d::Scene scene;
+        const json& elements = doc.at("elements");
+        if (!elements.is_array()) throw std::runtime_error("\"elements\" must be an array");
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            const std::string where = "element #" + std::to_string(i + 1) + ": ";
+            try {
+                scene.elements.push_back(flow3d::elementFromJson(elements[i]));
+            } catch (const std::exception& e) {
+                throw std::runtime_error(where + e.what());
+            }
+            if (const auto error = flow3d::elementError(scene.elements.back())) throw std::runtime_error(where + *error);
+        }
+        scene.view = flow3d::viewFromJson(doc.contains("view") ? doc.at("view") : json::object());
+        try {
+            flow3d::checkView(scene.view);
+        } catch (const std::exception& e) {
+            throw std::runtime_error(std::string("view: ") + e.what());
+        }
+        return {.scene = std::move(scene), .error = {}};
+    } catch (const std::exception& e) {
+        return {.scene = std::nullopt, .error = std::string("The scene could not be read: ") + e.what()};
+    }
+}
+
+bool saveScene3dFile(const flow3d::Scene& scene, const std::filesystem::path& path, std::string& error) {
+    return writeTextFile(path, scene3dToJson(scene) + '\n', error);
+}
+
+Scene3DLoadResult loadScene3dFile(const std::filesystem::path& path) {
+    const std::optional<std::string> text = flow3d::readFile(path);
+    if (!text) return {.scene = std::nullopt, .error = "Could not open the file."};
+    return scene3dFromJson(*text);
+}
+
+SceneFileKind sceneFileKind(const std::filesystem::path& path) {
+    const std::optional<std::string> text = flow3d::readFile(path);
+    if (!text) return SceneFileKind::Unknown;
+    const json doc = json::parse(*text, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object() || !doc.contains("format") || !doc["format"].is_string()) return SceneFileKind::Unknown;
+    const std::string format = doc["format"].get<std::string>();
+    if (format == flow3d::k_format2d) return SceneFileKind::Flow2D;
+    if (format == flow3d::k_format3d) return SceneFileKind::Flow3D;
+    return SceneFileKind::Unknown;
+}
+
+std::span<const Example3D> examples3d() { return flow3d::k_examples; }
+
+Scene3DLoadResult loadExample3d(const Example3D& example) {
+    const auto text = examples::findText(std::string("examples/3d/") + example.file);
+    if (!text) return {.scene = std::nullopt, .error = std::string("Example ") + example.file + " is not built in."};
+    return scene3dFromJson(*text);
+}
+
+} // namespace pfl

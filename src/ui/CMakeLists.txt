@@ -17,7 +17,10 @@ add_library(pfl_ui STATIC
     parameter_panel.hpp parameter_panel.cpp
     record_dialog.hpp record_dialog.cpp
     verification_window.hpp verification_window.cpp
-    help_window.hpp help_window.cpp)
+    help_window.hpp help_window.cpp
+    start_view.hpp start_view.cpp
+    viewport3d.hpp viewport3d.cpp
+    panels3d.hpp panels3d.cpp)
 target_include_directories(pfl_ui PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(pfl_ui PUBLIC pfl_core pfl_imgui PRIVATE pfl_io pfl_docs)
+target_link_libraries(pfl_ui PUBLIC pfl_core pfl_core3d pfl_imgui PRIVATE pfl_io pfl_docs)
 pfl_set_warnings(pfl_ui)
