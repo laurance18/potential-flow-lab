@@ -23,11 +23,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace pfl::flow3d {
@@ -304,7 +306,7 @@ void App3D::handleMenu(const MenuActions& actions) {
         m_respawnParticles = true;
         updateTitle();
     }
-    if (actions.helpGuide) m_help.openGuide();
+    if (actions.helpGuide) m_help.openGuide("3D flows");
     if (actions.helpAbout) m_help.openAbout();
     if (actions.reloadShaders) {
         std::string error;

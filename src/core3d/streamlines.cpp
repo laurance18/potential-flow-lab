@@ -2,9 +2,14 @@
 
 #include "core/parallel.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <limits>
+#include <numbers>
+#include <numeric>
 #include <optional>
+#include <utility>
 
 namespace pfl::flow3d {
 namespace {

@@ -1,8 +1,13 @@
 #include "core3d/scene.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <format>
 #include <iterator>
 #include <span>
+#include <utility>
+#include <variant>
 
 namespace pfl::flow3d {
 namespace {

@@ -31,8 +31,9 @@ public:
 
     void setAboutInfo(AboutInfo info) { m_about = std::move(info); }
 
-    // Each opens its window, or brings it to the front if it is open already.
-    void openGuide();
+    // Each opens its window, or brings it to the front if it is open already. `chapter`: the title of the
+    // chapter to turn to; the guide stays where it was if there is none.
+    void openGuide(std::string_view chapter = {});
     void openConventions();
     void openShortcuts();
     void openAbout();

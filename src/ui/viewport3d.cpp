@@ -12,6 +12,7 @@
 #include <limits>
 #include <numbers>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace pfl::flow3d {
@@ -173,7 +174,8 @@ float drawColorScale(ImDrawList* dl, ImVec2 corner, const char* title, double lo
     constexpr int steps = 48;
     for (int i = 0; i < steps; ++i) {
         const double value = high + (low - high) * (i + 0.5) / steps;
-        dl->AddRectFilled(top + ImVec2(0.0f, bar.y * i / steps), top + ImVec2(bar.x, bar.y * (i + 1) / steps), color(value));
+        dl->AddRectFilled(top + ImVec2(0.0f, bar.y * static_cast<float>(i) / steps),
+                          top + ImVec2(bar.x, bar.y * static_cast<float>(i + 1) / steps), color(value));
     }
     for (int i = 0; i <= 2; ++i) {
         const double value = high + (low - high) * 0.5 * i;

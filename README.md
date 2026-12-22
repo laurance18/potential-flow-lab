@@ -1,6 +1,6 @@
 # Potential Flow Lab
 
-An interactive 2D potential-flow simulator in C++20, built as a senior mechanical-engineering
+An interactive 2D and 3D potential-flow simulator in C++20, built as a senior mechanical-engineering
 semester project. It superposes elementary flows (uniform flow, source/sink, vortex, doublet,
 sector flow) and straight symmetry walls, solves bodies of any shape with the source panel
 method (ellipses, rectangles, NACA 4-digit airfoils, outlines drawn on the plot or imported from
@@ -10,6 +10,23 @@ lines and velocity-magnitude contours, and animates tracer particles (stepped on
 drawn on the GPU). Particles, dye, contours, stagnation points and the live streamlines all run in
 parallel, with the same results as on one core, and panel bodies are summed by grouped far-field
 series near them.
+
+The program opens on a start screen with a choice between the two modes; each can also open the
+other in a second window. The 2D mode is the full program and the 3D mode is a first version.
+
+### 3D mode
+
+- Uniform flow, point sources and sinks, doublets (spheres) and symmetry walls with images, in any
+  direction; every parameter is live in the Elements panel, with undo and redo.
+- A camera to turn, move and zoom, with front, side and top views, in perspective or not.
+- Streamlines as tubes coloured by speed, from a grid across the stream or a single sheet; tracer
+  particles; stagnation points.
+- Body surfaces (sphere, Rankine half-body and ovoid, a sphere near the ground, ...) traced from
+  their stagnation points and coloured by Cp, with the highest speed and lowest Cp of each; a
+  sphere is shown beside its exact values, 1.5 V∞ and −1.25.
+- Example scenes, JSON scene files of its own, and PNG images, also from the command line.
+
+### 2D mode
 
 - Left toolbar: one icon per element type (hover for the name); a click opens a parameter dialog
   with Apply / Cancel. With the **click-to-place** switch at its top on, you click the element's
@@ -160,7 +177,7 @@ As a final check, copy the exe alone into an empty folder on another PC and doub
 - **Static runtime:** `CMAKE_MSVC_RUNTIME_LIBRARY = MultiThreaded$<$<CONFIG:Debug>:Debug>` (`/MT`,
   `/MTd`). It is set before any dependency is fetched, so they all use it.
 - **Static dependencies:** `BUILD_SHARED_LIBS=OFF`. ImGui/ImPlot are compiled into `pfl_imgui`.
-- **Embedded assets:** `cmake/EmbedResources.cmake` turns `shaders/*`, `examples/*.json` and
+- **Embedded assets:** `cmake/EmbedResources.cmake` turns `shaders/*`, `examples/**/*.json` and
   `docs/user_guide.md` (Help → User guide) into byte arrays inside the exe at build time, using a
   generated `.cpp` that is rebuilt when a file changes. Byte arrays (not string literals) avoid
   MSVC's string-literal size limit and will also work for fonts and icons.
@@ -179,12 +196,17 @@ As a final check, copy the exe alone into an empty folder on another PC and doub
 ```
 src/core/     pure math/physics (no OpenGL/ImGui): flow elements, superposition, wall images,
               scene model and warnings, undo history, RK4 streamlines, tracer particles
-src/render/   OpenGL wrappers: shaders (with error logs), buffers, framebuffer, particle layer
-src/ui/       ImGui/ImPlot: menus, toolbar, parameter dialog, plot view, status bar
+src/core3d/   the same for the 3D mode: elements, images, stagnation points, streamlines, body
+              surfaces, particles, camera and the meshes to draw
+src/render/   OpenGL wrappers: shaders (with error logs), buffers, framebuffer, particle layer,
+              3D scene
+src/ui/       ImGui/ImPlot: start screen, menus, toolbar, parameter dialog, plot view, 3D view and
+              panels, status bar
 src/io/       JSON scene save/load (nlohmann/json), built-in example scenes, CSV exports
-src/app/      main(), window/context setup, main loop, Windows helpers
+src/app/      main(), the window (app_window), the start screen and the two modes (app2d, app3d),
+              Windows helpers
 shaders/      GLSL sources (embedded at build time)
-tests/        doctest unit tests (link only pfl_core and pfl_io)
+tests/        doctest unit tests (link only pfl_core, pfl_core3d and pfl_io)
 resources/    icon, Windows .rc template, README.txt for the zip
 cmake/        dependency pins, warnings, resource embedding, packaging
 third_party/  generated glad loader (see third_party/glad/README.md)
@@ -192,7 +214,7 @@ tools/        helper scripts
 docs/         user guide and report notes
 examples/     example scenes (cylinder, lifting cylinder, Rankine bodies, corner flow, ...), also
               built into the exe for the Examples menu (list them in src/io/CMakeLists.txt and
-              src/io/examples.cpp)
+              src/io/examples.cpp); the 3D mode's are in examples/3d/ and src/io/scene3d_io.cpp
 ```
 
 ## Dependencies (pinned in `cmake/Dependencies.cmake`)

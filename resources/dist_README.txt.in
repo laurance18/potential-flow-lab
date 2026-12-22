@@ -1,7 +1,7 @@
 Potential Flow Lab @PROJECT_VERSION@
 ===================================
 
-Interactive 2D potential-flow simulator (ME semester project).
+Interactive 2D and 3D potential-flow simulator (ME semester project).
 
 HOW TO RUN
   Double-click PotentialFlowLab.exe. Nothing needs to be installed.
@@ -15,7 +15,17 @@ REQUIREMENTS
 IF WINDOWS SHOWS "Windows protected your PC"
   The program is not code-signed. Click "More info", then "Run anyway".
 
-CONTROLS
+TWO MODES
+  The start screen asks for a 2D or a 3D flow. File > Start screen comes back to
+  it, and File > New 3D window (or New 2D window) opens the other one as well.
+
+3D MODE
+  - Drag to turn the view, right-drag to move it, scroll to zoom.
+  - Click an icon on the left to add a uniform flow, source/sink, doublet or
+    wall; change its numbers in the panel on the right.
+  - Examples, View and File menus as in 2D, with PNG export.
+
+2D MODE
   - Left toolbar: click an icon to add a uniform flow, source/sink, vortex,
     doublet, sector flow or symmetry wall, a source-panel body (ellipse,
     rectangle or NACA 4-digit airfoil) or a vortex-sheet thin airfoil (flat

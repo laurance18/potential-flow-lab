@@ -10,6 +10,7 @@
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <variant>
 
 namespace pfl::flow3d {
 namespace {
@@ -263,7 +264,6 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
     drawViewMenu(scene, state, actions);
     if (ImGui::BeginMenu("Help")) {
         if (ImGui::MenuItem("User guide", "F1")) actions.helpGuide = true;
-        ImGui::SetItemTooltip("The chapter \"3D flows\" is about this mode.");
         if (ImGui::MenuItem("About Potential Flow Lab...")) actions.helpAbout = true;
         ImGui::EndMenu();
     }

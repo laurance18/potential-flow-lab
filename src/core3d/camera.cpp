@@ -1,5 +1,7 @@
 #include "core3d/camera.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <numbers>
 
 namespace pfl::flow3d {

@@ -1,6 +1,9 @@
 #include "core3d/elements.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <format>
+#include <numbers>
 
 namespace pfl::flow3d {
 namespace {

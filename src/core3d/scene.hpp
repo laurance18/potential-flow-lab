@@ -10,6 +10,7 @@
 #include "core3d/elements.hpp"
 #include "core3d/flow_field.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
