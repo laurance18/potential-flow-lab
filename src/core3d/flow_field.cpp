@@ -16,9 +16,12 @@ constexpr int k_newtonGrid = 12;        // starting points along the longest sid
 constexpr int k_newtonGridWings = 8;    // ... with wings or bodies, which make every step dearer
 constexpr int k_newtonSteps = 40;
 constexpr double k_zeroSpeed = 1e-10;   // relative to the reference speed
+constexpr double k_closeSpeed = 1e-3;   // likewise: from here on Newton's method needs the exact velocity
 constexpr double k_samePoint = 1e-6;    // relative to the box's diagonal
-constexpr double k_panelStep = 0.15;    // surfaceStep() beside a wing or body, relative to its panels ...
+constexpr double k_panelStep = 0.15;    // surfaceStep() beside a wing, relative to its panels ...
 constexpr double k_wingStep = 0.1;      // ... and what the distance to it adds
+constexpr double k_bodyPanelStep = 0.3; // the same beside a body, which has no edges to turn round
+constexpr double k_bodyStep = 0.2;
 constexpr double k_skin = 0.05;         // guidedVelocity(): thickness, relative to the body's panels
 constexpr double k_deepest = 0.25;      // follows(): how far into a body, likewise
 constexpr std::size_t k_maxPoints = 32; // more than this is a curve or surface of them, not points
@@ -37,6 +40,33 @@ void forEachSingular(const FlowField& field, Visit&& visit) {
     for (const VortexRing& e : field.rings) visit(e);
 }
 
+Vec3 velocityWithoutBodies(const FlowField& field, Vec3 p) {
+    Vec3 v = field.freeStream;
+    forEachSingular(field, [&](const auto& e) {
+        if (!singularAt(e, p)) v += flow3d::velocity(e, p);
+    });
+    for (const VortexLattice& e : field.wings) v += e.velocity(p);
+    return v;
+}
+
+double potentialWithoutBodies(const FlowField& field, Vec3 p) {
+    double phi = dot(field.freeStream, p);
+    forEachSingular(field, [&](const auto& e) {
+        if (!singularAt(e, p)) phi += flow3d::potential(e, p);
+    });
+    for (const VortexLattice& e : field.wings) phi += e.potential(p);
+    return phi;
+}
+
+Gradient gradientWithoutBodies(const FlowField& field, Vec3 p) {
+    Gradient g;
+    forEachSingular(field, [&](const auto& e) {
+        if (!singularAt(e, p)) g += flow3d::velocityGradient(e, p);
+    });
+    for (const VortexLattice& e : field.wings) g += e.velocityGradient(p);
+    return g;
+}
+
 // True in a body, or on it or a wing or closer to them than their panels are long.
 bool onSurface(const FlowField& field, Vec3 p) {
     if (std::ranges::any_of(field.bodies, [p](const SourcePanels& b) { return b.clearance(p) < b.panelSize; })) return true;
@@ -49,15 +79,20 @@ bool onSurface(const FlowField& field, Vec3 p) {
 std::optional<Vec3> newton(const FlowField& field, Vec3 p, const Box3& box, double referenceSpeed) {
     const double maxStep = 0.1 * box.diagonal();
     const double bounds = 1.5 * box.diagonal();
-    Vec3 v = field.velocity(p);
+    Vec3 v = field.quickVelocity(p);
+    bool exact = false;
     for (int i = 0; i < k_newtonSteps; ++i) {
-        const std::optional<Vec3> step = solve(field.velocityGradient(p), v);
+        if (!exact && length(v) <= k_closeSpeed * referenceSpeed) {
+            exact = true;
+            v = field.velocity(p);
+        }
+        const std::optional<Vec3> step = solve(exact ? field.velocityGradient(p) : field.quickVelocityGradient(p), v);
         if (!step) return std::nullopt;
         const double size = length(*step);
         p -= size > maxStep ? *step * (maxStep / size) : *step;
         if (!isFinite(p) || length(p - box.center()) > bounds) return std::nullopt;
-        v = field.velocity(p);
-        if (length(v) <= k_zeroSpeed * referenceSpeed) return p;
+        v = exact ? field.velocity(p) : field.quickVelocity(p);
+        if (exact && length(v) <= k_zeroSpeed * referenceSpeed) return p;
     }
     return std::nullopt;
 }
@@ -65,32 +100,46 @@ std::optional<Vec3> newton(const FlowField& field, Vec3 p, const Box3& box, doub
 } // namespace
 
 Vec3 FlowField::velocity(Vec3 p) const {
-    Vec3 v = freeStream;
-    forEachSingular(*this, [&](const auto& e) {
-        if (!singularAt(e, p)) v += flow3d::velocity(e, p);
-    });
-    for (const VortexLattice& e : wings) v += e.velocity(p);
+    Vec3 v = velocityWithoutBodies(*this, p);
     for (const SourcePanels& e : bodies) v += e.velocity(p);
     return v;
 }
 
+Vec3 FlowField::velocityWithout(std::size_t body, Vec3 p) const {
+    Vec3 v = velocityWithoutBodies(*this, p);
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        if (i != body) v += bodies[i].velocity(p);
+    }
+    return v;
+}
+
+Vec3 FlowField::quickVelocity(Vec3 p) const {
+    Vec3 v = velocityWithoutBodies(*this, p);
+    for (const SourcePanels& e : bodies) v += e.quickVelocity(p);
+    return v;
+}
+
 double FlowField::potential(Vec3 p) const {
-    double phi = dot(freeStream, p);
-    forEachSingular(*this, [&](const auto& e) {
-        if (!singularAt(e, p)) phi += flow3d::potential(e, p);
-    });
-    for (const VortexLattice& e : wings) phi += e.potential(p);
+    double phi = potentialWithoutBodies(*this, p);
     for (const SourcePanels& e : bodies) phi += e.potential(p);
     return phi;
 }
 
+double FlowField::quickPotential(Vec3 p) const {
+    double phi = potentialWithoutBodies(*this, p);
+    for (const SourcePanels& e : bodies) phi += e.quickPotential(p);
+    return phi;
+}
+
 Gradient FlowField::velocityGradient(Vec3 p) const {
-    Gradient g;
-    forEachSingular(*this, [&](const auto& e) {
-        if (!singularAt(e, p)) g += flow3d::velocityGradient(e, p);
-    });
-    for (const VortexLattice& e : wings) g += e.velocityGradient(p);
+    Gradient g = gradientWithoutBodies(*this, p);
     for (const SourcePanels& e : bodies) g += e.velocityGradient(p);
+    return g;
+}
+
+Gradient FlowField::quickVelocityGradient(Vec3 p) const {
+    Gradient g = gradientWithoutBodies(*this, p);
+    for (const SourcePanels& e : bodies) g += e.quickVelocityGradient(p);
     return g;
 }
 
@@ -100,7 +149,7 @@ bool FlowField::inDomain(Vec3 p, double tolerance) const {
 }
 
 Vec3 FlowField::guidedVelocity(Vec3 p) const {
-    Vec3 v = velocity(p);
+    Vec3 v = quickVelocity(p);
     for (const SourcePanels& body : bodies) {
         const double skin = k_skin * body.panelSize;
         if (body.clearance(p) >= skin) continue;
@@ -131,7 +180,7 @@ double FlowField::singularDistance(Vec3 p) const {
 double FlowField::surfaceStep(Vec3 p) const {
     double step = std::numeric_limits<double>::infinity();
     for (const VortexLattice& e : wings) step = std::min(step, k_panelStep * e.panelSize + k_wingStep * e.distance(p));
-    for (const SourcePanels& e : bodies) step = std::min(step, k_panelStep * e.panelSize + k_wingStep * std::max(e.clearance(p), 0.0));
+    for (const SourcePanels& e : bodies) step = std::min(step, k_bodyPanelStep * e.panelSize + k_bodyStep * std::max(e.clearance(p), 0.0));
     return step;
 }
 
@@ -144,7 +193,7 @@ double typicalSpeed(const FlowField& field, const Box3& box, int gridSize) {
         for (std::size_t q = begin; q < end; ++q) {
             const auto at = [&](std::size_t index) { return (static_cast<double>(index) + 0.5) / gridSize; };
             const Vec3 p = box.min + Vec3{size.x * at(q % n), size.y * at(q / n % n), size.z * at(q / (n * n))};
-            if (field.inDomain(p)) speeds[q] = length(field.velocity(p));
+            if (field.inDomain(p)) speeds[q] = length(field.quickVelocity(p));
         }
     });
     std::erase_if(speeds, [](double speed) { return !(std::isfinite(speed) && speed >= 0.0); });

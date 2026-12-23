@@ -5,6 +5,7 @@ add_library(pfl_core3d STATIC
     elements.hpp elements.cpp
     vortex_lattice.hpp vortex_lattice.cpp
     panel_method.hpp panel_method.cpp
+    panel_groups.hpp panel_groups.cpp
     surface_solver.hpp surface_solver.cpp
     flow_field.hpp flow_field.cpp
     slice.hpp slice.cpp

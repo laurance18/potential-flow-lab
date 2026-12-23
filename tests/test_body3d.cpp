@@ -150,6 +150,47 @@ TEST_CASE("3D body: with a wing, everything is solved together") {
     CHECK((both.field.potential(p + Vec3{h, 0.0, 0.0}) - both.field.potential(p - Vec3{h, 0.0, 0.0})) / (2.0 * h) == Approx(both.field.velocity(p).x).epsilon(1e-8));
 }
 
+TEST_CASE("3D body: the quick flow is the exact one to 1e-4, and nothing of it crosses a wall") {
+    const std::vector<Body> shapes = {Body{}, Body{.length = 2.0, .width = 2.0, .height = 0.5, .incidence = 0.3, .bank = 0.2, .lengthPanels = 24, .roundPanels = 32},
+                                      Body{.length = 0.6, .width = 2.0, .height = 1.4, .heading = 0.4, .lengthPanels = 11, .roundPanels = 20}};
+    for (const Body& body : shapes) {
+        const FlowModel model = modelOf({UniformFlow{1.0, {0.3, 0.1}}, body, SymmetryPlane{{0.0, 0.0, -1.6}, {0.2, 0.45 * k_pi}}});
+        const FlowField& field = model.field;
+        REQUIRE(field.bodies.size() == 2);
+        CHECK(field.bodies[0].groups.size() == 2 * field.bodies[0].panels.size() - 1);
+        double worst = 0.0;
+        double worstPotential = 0.0;
+        double worstGradient = 0.0;
+        for (int i = 0; i < 900; ++i) { // from the surface outwards
+            const SourcePanel& panel = field.bodies[0].panels[static_cast<std::size_t>(i * 7) % field.bodies[0].panels.size()];
+            const Vec3 p = panel.centre + panel.normal * (1e-4 * std::pow(1.012, i));
+            worst = std::max(worst, length(field.quickVelocity(p) - field.velocity(p)));
+            worstPotential = std::max(worstPotential, std::abs(field.quickPotential(p) - field.potential(p)));
+            const Vec3 e{0.6, 0.0, 0.8};
+            worstGradient = std::max(worstGradient, length(field.quickVelocityGradient(p) * e - field.velocityGradient(p) * e));
+        }
+        CHECK(worst < 1.5e-4);
+        CHECK(worst > 1e-8); // it is another way
+        CHECK(worstPotential < 1e-4);
+        CHECK(worstGradient < 5e-3);
+
+        const SymmetryPlane& wall = field.walls[0];
+        const Vec3 n = wall.normal.unit();
+        const auto [u, v] = frameAround(n);
+        for (int i = -10; i <= 10; ++i) {
+            for (int k = -10; k <= 10; ++k) CHECK(std::abs(dot(field.quickVelocity(wall.point + u * (0.3 * i) + v * (0.3 * k)), n)) < 1e-12);
+        }
+    }
+    // The potential, the velocity and its gradient of one group belong together.
+    const PanelGroup group = modelOf({UniformFlow{}, Body{.incidence = 0.3}, PointSource{1.0, {0.0, 1.0, 1.0}}}).field.bodies[0].groups[0];
+    const Vec3 r{2.0, 1.1, -0.7};
+    constexpr double h = 1e-4;
+    for (const Vec3 e : {Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}}) {
+        CHECK((potential(group, r + e * h) - potential(group, r - e * h)) / (2.0 * h) == Approx(dot(velocity(group, r), e)).epsilon(1e-6));
+        CHECK(length((velocity(group, r + e * h) - velocity(group, r - e * h)) / (2.0 * h) - velocityGradient(group, r) * e) < 1e-7);
+    }
+}
+
 TEST_CASE("3D body: stagnation points on a sphere and an ellipsoid") {
     for (const Direction stream : {Direction{0.0, 0.0}, Direction{0.4, 0.3}, Direction{0.0, 0.5 * k_pi}, Direction{1.1, -0.7}}) {
         const FlowModel model = modelOf({UniformFlow{1.0, stream}, sphere({0.2, 0.1, 0.0}, 1.0)});
@@ -179,20 +220,20 @@ TEST_CASE("3D body: streamlines, particles and dye go round it") {
 
     // Lines close together, many of them straight at it. All go on out of the box but those that end on a stagnation point.
     const Box3 narrow{{-2.6, -1.0, -1.0}, {2.6, 1.0, 1.0}};
-    const std::vector<Streamline> lines = computeStreamlines(model.field, {.box = narrow, .pattern = SeedPattern::Grid, .density = 17}, 1.0);
-    REQUIRE(lines.size() > 200);
+    const std::vector<Streamline> lines = computeStreamlines(model.field, {.box = narrow, .pattern = SeedPattern::Grid, .density = 33}, 1.0);
+    REQUIRE(lines.size() > 800);
     std::size_t ended = 0;
     for (const Streamline& line : lines) {
         CHECK(std::ranges::none_of(line.points, [&](Vec3 p) { return inside(body, p, tolerance); }));
         const Vec3 last = line.points.back();
         if (std::max({last.x / narrow.max.x, std::abs(last.y), std::abs(last.z)}) < 0.95) ++ended;
     }
-    CHECK(ended <= 2);
+    CHECK(ended <= 4);
 
-    ParticleSystem particles(500);
+    ParticleSystem particles(1500);
     const ParticleSettings settings{.box = {{-1.8, -1.0, -1.0}, {1.8, 1.0, 1.0}}, .maxAge = 30.0, .maxStepLength = 0.04};
     particles.respawnAll(model.field, settings);
-    for (int i = 0; i < 60; ++i) particles.step(model.field, 0.04, settings);
+    for (int i = 0; i < 200; ++i) particles.step(model.field, 0.04, settings);
     CHECK(std::ranges::none_of(particles.particles(), [&](const Particle& q) { return inside(body, q.position, tolerance); }));
     CHECK(std::ranges::count_if(particles.particles(), [&](const Particle& q) { return length(q.position - body.position) < 1.5; }) > 5);
 

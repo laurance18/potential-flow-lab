@@ -144,6 +144,7 @@ void solveSurfaces(std::vector<VortexLattice>& lattices, std::size_t wings, std:
             s.strengths[j] = strengths[firstPanel[s.body] + s.unknown(j)];
             s.loadStrengths[j] = forLoads[firstPanel[s.body] + s.unknown(j)];
         }
+        s.groups = groupPanels(s);
     }
 }
 

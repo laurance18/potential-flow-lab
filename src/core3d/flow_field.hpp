@@ -44,9 +44,16 @@ struct FlowField {
     double potential(Vec3 p) const; // jumps across wings and their wakes, and beside vortices
     Gradient velocityGradient(Vec3 p) const;
 
+    Vec3 velocityWithout(std::size_t body, Vec3 p) const; // without bodies[body]
+    // velocity() to about 1e-4 of the stream, with the panels of the bodies in groups (panel_groups.hpp). Many times faster
+    // near a body: for what is drawn or drifts, while loads, checks and exported fields take the exact ones.
+    Vec3 quickVelocity(Vec3 p) const;
+    double quickPotential(Vec3 p) const;
+    Gradient quickVelocityGradient(Vec3 p) const;
+
     // False behind a wall and inside a body. A point on one is in the domain, to within `tolerance`.
     bool inDomain(Vec3 p, double tolerance = 1e-9) const;
-    // The velocity to move something with. Within a thin skin of a body it has no part into the surface.
+    // The quick velocity to move something with. Within a thin skin of a body it has no part into the surface.
     Vec3 guidedVelocity(Vec3 p) const;
     // inDomain() for what follows guidedVelocity(): it may dip a little into a body, and is led out again.
     bool follows(Vec3 p, double wallTolerance = 1e-9) const;

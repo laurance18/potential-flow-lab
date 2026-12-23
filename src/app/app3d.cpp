@@ -410,7 +410,7 @@ void App3D::handleMenu(const MenuActions& actions) {
     if (actions.save || actions.saveAs) saveScene(actions.saveAs);
     if (actions.exportImage) exportImage();
     if (actions.exportField) exportCsv("_field.csv", [this] { return fieldCsv(m_model, m_scene.view.box, k_exportNodes); });
-    if (actions.exportSlice) exportCsv("_slice.csv", [this] { return sliceCsv(m_model, m_slice); });
+    if (actions.exportSlice) exportCsv("_slice.csv", [this] { return sliceCsv(m_model, sampleSlice(m_model.field, m_scene.view.box, m_scene.view.slice, k_sliceNodes, true)); });
     if (actions.exportLines) exportCsv("_lines.csv", [this] { return linesCsv(m_model, m_streamlines); });
     if (actions.exportSurface) exportCsv("_surface.csv", [this] { return surfaceCsv(m_model, m_bodies); });
     if (actions.exportWingLoads) exportCsv("_wing_loads.csv", [this] { return wingLoadsCsv(m_model.wingLoads); });

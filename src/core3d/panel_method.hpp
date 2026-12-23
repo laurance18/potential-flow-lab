@@ -33,6 +33,7 @@
 #pragma once
 
 #include "core3d/elements.hpp"
+#include "core3d/panel_groups.hpp"
 #include "core3d/vec3.hpp"
 
 #include <array>
@@ -64,6 +65,7 @@ SurfaceGrid bodyGrid(const Body& body);
 
 struct SourcePanel {
     std::array<Vec3, 4> corners; // moved into one plane; two are the same in a triangle
+    std::array<Vec3, 4> along;   // the direction from corner e to the next
     std::array<Vec3, 4> across;  // m_e, of the edge from corner e to the next
     std::array<double, 4> edges{}; // their lengths
     Vec3 centre;                 // the centroid: the control point
@@ -87,6 +89,7 @@ struct SourcePanels {
     std::vector<SourcePanel> panels;
     std::vector<double> strengths; // sigma
     std::vector<double> loadStrengths; // the same for bodyLoads(): of panels from which as much comes out as goes in
+    std::vector<PanelGroup> groups;    // for the quick functions; made once the strengths are known (panel_groups.hpp)
     Box3 box;                      // round the nodes
     double panelSize = 0.0;        // the side of a square as large as the average panel
 
@@ -96,6 +99,10 @@ struct SourcePanels {
     Vec3 velocity(Vec3 p) const;
     double potential(Vec3 p) const;
     Gradient velocityGradient(Vec3 p) const;
+    // The same to about 1e-4 of the stream, many times faster.
+    Vec3 quickVelocity(Vec3 p) const;
+    double quickPotential(Vec3 p) const;
+    Gradient quickVelocityGradient(Vec3 p) const;
 
     // The panel p is highest in front of: the nearest one, near the surface. Inside the body the height is negative.
     struct Nearest {

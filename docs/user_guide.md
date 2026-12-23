@@ -632,8 +632,10 @@ A body alone in the stream has no lift and no drag, whatever its angle (d'Alembe
 angle is turned, further away from the stream: this is why airships need fins. Next to a wall, a wing or another
 body there are forces too: two spheres side by side attract each other.
 
-With the 16 × 24 panels of a new body, Cp is right to about 0.02 and the loads to a few percent; more panels do
-better and take longer. Very flat bodies need the most. What the model leaves out is friction and the wake behind a
+With the 16 × 24 panels of a new body, Cp is right to about 0.02 and the loads to a few percent. More panels do
+better; they slow down only the change of a parameter, not the moving picture, because what is drawn takes distant
+panels in groups (that changes the velocity by about 0.00001 V∞, while the loads, the status bar, the field and slice
+exports and the checks add up every panel). Very flat bodies need the most panels. What the model leaves out is friction and the wake behind a
 blunt body, so the pressure on the rear of a real one is lower. A wing must not go into a body, nor its wake run
 into one: the program warns.
 

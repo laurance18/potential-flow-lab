@@ -17,6 +17,7 @@ constexpr double k_pi = std::numbers::pi;
 constexpr double k_fourPi = 4.0 * k_pi;
 constexpr double k_onPanel = 1e-9;      // height above a panel, relative to its size, that counts as on it
 constexpr double k_nearestEdge = 1e-15; // keeps L_e finite on an edge, relative to its length
+constexpr double k_tiny = 1e-60;        // numbers beyond this and its inverse are scaled back
 constexpr double k_patchMargin = 0.05;  // see stagnationAmong()
 
 // A panel as seen from p, for unit strength / (4 pi).
@@ -57,8 +58,7 @@ PanelView look(const SourcePanel& panel, Vec3 p) {
         nearest = longest == 0.0 ? q : std::min(nearest, q);
         longest = std::max(longest, d);
         above = above && q > 0.0;
-        const Vec3 along = (panel.corners[f] - panel.corners[e]) / d;
-        const double l1 = dot(r[e], along);
+        const double l1 = dot(r[e], panel.along[e]);
         const double base = q * q + h * h;
         const double x1 = base + h * distance[e];
         const double x2 = base + h * distance[f];
@@ -66,11 +66,15 @@ PanelView look(const SourcePanel& panel, Vec3 p) {
         const double y2 = q * (l1 + d);
         const double x = x1 * x2 - y1 * y2;
         const double y = x1 * y2 + x2 * y1;
-        const double scale = std::abs(x) + std::abs(y);
-        if (!(scale > 0.0)) continue; // on the line of the edge
-        const double next = (re * x - im * y) / scale;
-        im = (re * y + im * x) / scale;
+        if (x == 0.0 && y == 0.0) continue; // on the line of the edge
+        const double next = re * x - im * y;
+        im = re * y + im * x;
         re = next;
+        // Only the angle counts. Rarely needed, and the divisions are slow.
+        if (const double scale = std::abs(re) + std::abs(im); scale < k_tiny || scale > 1.0 / k_tiny) {
+            re /= scale;
+            im /= scale;
+        }
     }
     v.angle = std::atan2(im, re);
     // Up to 2 pi, but only above the panel, and exactly 2 pi on it.
@@ -86,10 +90,14 @@ SourcePanel makePanel(const std::array<Vec3, 4>& nodes) {
     for (std::size_t i = 0; i < 4; ++i) panel.corners[i] = nodes[i] - panel.normal * dot(nodes[i] - middle, panel.normal);
     const std::array<Vec3, 4>& c = panel.corners;
     for (std::size_t e = 0; e < 4; ++e) {
-        const Vec3 along = c[(e + 1) % 4] - c[e];
-        panel.edges[e] = length(along);
-        if (panel.edges[e] <= 1e-12 * length(c[2] - c[0])) panel.edges[e] = 0.0; // the point of a triangle
-        else panel.across[e] = cross(along / panel.edges[e], panel.normal);
+        const Vec3 edge = c[(e + 1) % 4] - c[e];
+        panel.edges[e] = length(edge);
+        if (panel.edges[e] <= 1e-12 * length(c[2] - c[0])) { // the point of a triangle
+            panel.edges[e] = 0.0;
+        } else {
+            panel.along[e] = edge / panel.edges[e];
+            panel.across[e] = cross(panel.along[e], panel.normal);
+        }
     }
     const double first = 0.5 * dot(cross(c[1] - c[0], c[2] - c[0]), panel.normal);
     const double second = 0.5 * dot(cross(c[2] - c[0], c[3] - c[0]), panel.normal);
@@ -315,6 +323,54 @@ Gradient SourcePanels::velocityGradient(Vec3 p) const {
     return sum;
 }
 
+namespace {
+
+// Calls `group` for every group of panels far enough away from p and `panel` for every panel that is not in one.
+template <typename Group, typename Panel>
+void forEachGroup(const std::vector<PanelGroup>& groups, Vec3 p, const Group& group, const Panel& panel) {
+    for (std::size_t i = 0; i < groups.size();) {
+        const PanelGroup& g = groups[i];
+        const Vec3 r = p - g.centre;
+        if (lengthSquared(r) >= g.near2) {
+            group(g, r);
+            i = g.next;
+        } else {
+            if (g.single()) panel(g.panel);
+            ++i;
+        }
+    }
+}
+
+} // namespace
+
+Vec3 SourcePanels::quickVelocity(Vec3 p) const {
+    if (groups.empty()) return velocity(p);
+    Vec3 sum;
+    forEachGroup(groups, p, [&](const PanelGroup& g, Vec3 r) { sum += flow3d::velocity(g, r); },
+                 [&](std::size_t i) { sum += panels[i].velocity(p) * strengths[i]; });
+    return sum;
+}
+
+double SourcePanels::quickPotential(Vec3 p) const {
+    if (groups.empty()) return potential(p);
+    double sum = 0.0;
+    forEachGroup(groups, p, [&](const PanelGroup& g, Vec3 r) { sum += flow3d::potential(g, r); },
+                 [&](std::size_t i) { sum += panels[i].potential(p) * strengths[i]; });
+    return sum;
+}
+
+Gradient SourcePanels::quickVelocityGradient(Vec3 p) const {
+    if (groups.empty()) return velocityGradient(p);
+    Gradient sum;
+    forEachGroup(groups, p, [&](const PanelGroup& g, Vec3 r) { sum += flow3d::velocityGradient(g, r); },
+                 [&](std::size_t i) {
+                     const Gradient g = panels[i].velocityGradient(p);
+                     const double s = strengths[i];
+                     sum += {g.xx * s, g.yy * s, g.zz * s, g.xy * s, g.xz * s, g.yz * s};
+                 });
+    return sum;
+}
+
 SourcePanels::Nearest SourcePanels::nearest(Vec3 p) const {
     Nearest n{.height = -std::numeric_limits<double>::infinity(), .normal = {}};
     for (const SourcePanel& panel : panels) {
@@ -376,9 +432,9 @@ std::vector<BodyLoads> bodyLoads(const std::vector<Body>& shapes, const FlowFiel
         parallelFor(s.panels.size(), 8, [&](std::size_t begin, std::size_t end) {
             for (std::size_t i = begin; i < end; ++i) {
                 const Vec3 p = s.panels[i].centre;
-                const Vec3 v = field.velocity(p);
-                loads.velocities[i] = v;
-                forces[i] = (v - s.velocity(p)) * (-s.loadStrengths[i] * s.panels[i].area);
+                const Vec3 foreign = field.velocityWithout(b, p);
+                loads.velocities[i] = foreign + s.velocity(p);
+                forces[i] = foreign * (-s.loadStrengths[i] * s.panels[i].area);
             }
         });
         for (std::size_t i = 0; i < s.panels.size(); ++i) {

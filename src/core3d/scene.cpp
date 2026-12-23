@@ -1,5 +1,6 @@
 #include "core3d/scene.hpp"
 
+#include "core/parallel.hpp"
 #include "core3d/surface_solver.hpp"
 
 #include <algorithm>
@@ -379,10 +380,12 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
 }
 
 std::optional<double> wallLeakage(const FlowField& field, const Box3& box, int samples) {
-    double normalSpeed = 0.0;
-    double speed = 0.0;
-    int count = 0;
     const double guard = 0.01 * box.diagonal();
+    struct Sample {
+        Vec3 position;
+        Vec3 normal;
+    };
+    std::vector<Sample> places;
     for (const SymmetryPlane& wall : field.walls) {
         const std::vector<Vec3> outline = wallOutline(wall, box);
         // A fan of points: along lines from the first corner to the other edges.
@@ -391,16 +394,22 @@ std::optional<double> wallLeakage(const FlowField& field, const Box3& box, int s
                 const Vec3 end = outline[edge] + (outline[edge + 1] - outline[edge]) * (static_cast<double>(i) / samples);
                 for (int k = 0; k <= samples; ++k) {
                     const Vec3 p = outline[0] + (end - outline[0]) * (static_cast<double>(k) / samples);
-                    if (field.singularDistance(p) < guard || !field.inDomain(p)) continue;
-                    const Vec3 v = field.velocity(p);
-                    normalSpeed = std::max(normalSpeed, std::abs(dot(v, wall.normal.unit())));
-                    speed = std::max(speed, length(v));
-                    ++count;
+                    if (field.singularDistance(p) >= guard && field.inDomain(p)) places.push_back({p, wall.normal.unit()});
                 }
             }
         }
     }
-    if (count == 0 || !(speed > 0.0)) return std::nullopt;
+    std::vector<Vec3> velocities(places.size());
+    parallelFor(places.size(), 32, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i) velocities[i] = field.velocity(places[i].position);
+    });
+    double normalSpeed = 0.0;
+    double speed = 0.0;
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        normalSpeed = std::max(normalSpeed, std::abs(dot(velocities[i], places[i].normal)));
+        speed = std::max(speed, length(velocities[i]));
+    }
+    if (!(speed > 0.0)) return std::nullopt;
     return normalSpeed / speed;
 }
 

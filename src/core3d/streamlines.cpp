@@ -288,10 +288,10 @@ SurfaceLine traceSurface(const FlowField& field, Vec3 front, Vec3 start, std::sp
     const auto add = [&](Vec3 p) {
         line.lengths.push_back(line.points.empty() ? 0.0 : line.lengths.back() + length(p - line.points.back()));
         if (field.potentialIsSingleValued()) {
-            const double potential = field.potential(p);
+            const double potential = field.quickPotential(p);
             line.potentials.push_back(line.points.empty() ? potential : std::max(potential, line.potentials.back()));
         } else {
-            const double speed = length(field.velocity(p));
+            const double speed = length(field.quickVelocity(p));
             line.potentials.push_back(line.points.empty() ? 0.0 : line.potentials.back() + 0.5 * (speed + lastSpeed) * length(p - line.points.back()));
             lastSpeed = speed;
         }
@@ -477,7 +477,7 @@ std::vector<BodySurface> findBodies(const FlowField& field, std::span<const Stag
             for (const SurfaceLine& line : lines) body.points.push_back(atPotential(line, std::min(phi, last)));
         }
         for (const Vec3 p : body.points) {
-            body.speeds.push_back(length(field.velocity(p)));
+            body.speeds.push_back(length(field.quickVelocity(p)));
             body.maxSpeed = std::max(body.maxSpeed, body.speeds.back());
         }
         Vec3 sum;

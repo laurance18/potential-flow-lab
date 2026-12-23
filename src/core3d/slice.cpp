@@ -23,7 +23,7 @@ Vec3 sliceCentre(const SliceSettings& settings, const Box3& box) {
     return middle + n * (slicePosition(settings, box) - dot(middle, n));
 }
 
-SliceGrid sampleSlice(const FlowField& field, const Box3& box, const SliceSettings& settings, int nodes) {
+SliceGrid sampleSlice(const FlowField& field, const Box3& box, const SliceSettings& settings, int nodes, bool exact) {
     SliceGrid grid;
     const Vec3 size = box.size();
     const Vec3 n = sliceNormal(settings.axis);
@@ -42,7 +42,7 @@ SliceGrid sampleSlice(const FlowField& field, const Box3& box, const SliceSettin
             for (std::size_t column = 0; column < grid.columns; ++column) {
                 const Vec3 p = grid.point(column, row);
                 if (!field.inDomain(p) || !(field.singularDistance(p) > k_singularRadius)) continue;
-                grid.velocities[grid.node(column, row)] = field.velocity(p);
+                grid.velocities[grid.node(column, row)] = exact ? field.velocity(p) : field.quickVelocity(p);
             }
         }
     });
@@ -69,7 +69,7 @@ SliceGrid closedAtBodies(SliceGrid grid, const FlowField& field) {
                     const SourcePanels::Nearest near = body.nearest(p);
                     if (!(near.height < 0.0)) continue;
                     const Vec3 onSurface = p - near.normal * near.height;
-                    const Vec3 there = field.velocity(onSurface);
+                    const Vec3 there = field.quickVelocity(onSurface);
                     v = there - near.normal * dot(there, near.normal);
                     break;
                 }
