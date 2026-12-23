@@ -1,4 +1,4 @@
-// linear_solve.hpp: dense linear systems, for the panel methods (2D) and the vortex lattice (3D).
+// linear_solve.hpp: dense linear systems, for the panel methods (2D and 3D) and the vortex lattice (3D).
 #pragma once
 
 #include <cstddef>
@@ -13,5 +13,9 @@ namespace pfl {
 // Large systems are eliminated on every core. Each row is worked out on its own, so the result does not
 // depend on the number of threads.
 std::vector<double> solveDense(std::vector<double> a, std::vector<double> b, std::size_t m);
+
+// The same system for one right-hand side by GMRES, which works out x in a few products a x where the diagonal of `a`
+// outweighs the rest, as in the 3D panel method. Empty if the residual is not down to about 1e-13 of b after 80 of them.
+std::vector<double> solveIteratively(const std::vector<double>& a, const std::vector<double>& b);
 
 } // namespace pfl
