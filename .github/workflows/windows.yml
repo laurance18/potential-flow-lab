@@ -1,0 +1,43 @@
+# Builds the program on Windows, runs the unit tests and keeps the exe: open the run on GitHub's
+# Actions tab and download "PotentialFlowLab" at the bottom of its page.
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: # a new push replaces the run of the one before
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022 # Visual Studio 2022, as CMakePresets.json asks for
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Keep the downloaded libraries
+        uses: actions/cache@v4
+        with:
+          path: build/msvc/_deps
+          key: deps-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: cmake --preset msvc
+
+      - name: Build
+        run: cmake --build --preset release --parallel
+
+      - name: Test
+        run: ctest --preset release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PotentialFlowLab
+          path: build/msvc/bin/Release/PotentialFlowLab.exe
+          if-no-files-found: error
