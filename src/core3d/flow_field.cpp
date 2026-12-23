@@ -13,9 +13,12 @@ namespace pfl::flow3d {
 namespace {
 
 constexpr int k_newtonGrid = 12;        // starting points along the longest side of the box
+constexpr int k_newtonGridWings = 8;    // ... with wings, which make every step dearer
 constexpr int k_newtonSteps = 40;
 constexpr double k_zeroSpeed = 1e-10;   // relative to the reference speed
 constexpr double k_samePoint = 1e-6;    // relative to the box's diagonal
+constexpr double k_panelStep = 0.15;    // wingStep() beside a wing, relative to its panels ...
+constexpr double k_wingStep = 0.1;      // ... and what the distance to it adds
 constexpr std::size_t k_maxPoints = 32; // more than this is a curve or surface of them, not points
 
 template <typename Element>
@@ -23,17 +26,26 @@ bool singularAt(const Element& e, Vec3 p) {
     return lengthSquared(p - e.position) < k_singularRadius * k_singularRadius;
 }
 
+// True on a wing or closer to it than its panels are long.
+bool onWing(const FlowField& field, Vec3 p) {
+    return std::ranges::any_of(field.wings, [p](const VortexLattice& l) {
+        return l.distance(p) < l.panelSize &&
+               std::ranges::any_of(l.controlPoints, [&](Vec3 q) { return length(p - q) < l.panelSize; });
+    });
+}
+
 std::optional<Vec3> newton(const FlowField& field, Vec3 p, const Box3& box, double referenceSpeed) {
     const double maxStep = 0.1 * box.diagonal();
     const double bounds = 1.5 * box.diagonal();
+    Vec3 v = field.velocity(p);
     for (int i = 0; i < k_newtonSteps; ++i) {
-        const Vec3 v = field.velocity(p);
         const std::optional<Vec3> step = solve(field.velocityGradient(p), v);
         if (!step) return std::nullopt;
         const double size = length(*step);
         p -= size > maxStep ? *step * (maxStep / size) : *step;
         if (!isFinite(p) || length(p - box.center()) > bounds) return std::nullopt;
-        if (length(field.velocity(p)) <= k_zeroSpeed * referenceSpeed) return p;
+        v = field.velocity(p);
+        if (length(v) <= k_zeroSpeed * referenceSpeed) return p;
     }
     return std::nullopt;
 }
@@ -48,6 +60,7 @@ Vec3 FlowField::velocity(Vec3 p) const {
     for (const PointDoublet& e : doublets) {
         if (!singularAt(e, p)) v += flow3d::velocity(e, p);
     }
+    for (const VortexLattice& e : wings) v += e.velocity(p);
     return v;
 }
 
@@ -59,6 +72,7 @@ double FlowField::potential(Vec3 p) const {
     for (const PointDoublet& e : doublets) {
         if (!singularAt(e, p)) phi += flow3d::potential(e, p);
     }
+    for (const VortexLattice& e : wings) phi += e.potential(p);
     return phi;
 }
 
@@ -70,6 +84,7 @@ Gradient FlowField::velocityGradient(Vec3 p) const {
     for (const PointDoublet& e : doublets) {
         if (!singularAt(e, p)) g += flow3d::velocityGradient(e, p);
     }
+    for (const VortexLattice& e : wings) g += e.velocityGradient(p);
     return g;
 }
 
@@ -82,6 +97,12 @@ double FlowField::singularDistance(Vec3 p) const {
     for (const PointSource& e : sources) nearest = std::min(nearest, lengthSquared(p - e.position));
     for (const PointDoublet& e : doublets) nearest = std::min(nearest, lengthSquared(p - e.position));
     return std::sqrt(nearest);
+}
+
+double FlowField::wingStep(Vec3 p) const {
+    double step = std::numeric_limits<double>::infinity();
+    for (const VortexLattice& e : wings) step = std::min(step, k_panelStep * e.panelSize + k_wingStep * e.distance(p));
+    return step;
 }
 
 double typicalSpeed(const FlowField& field, const Box3& box, int gridSize) {
@@ -121,7 +142,7 @@ std::vector<StagnationPoint> findStagnationPoints(const FlowField& field, const 
         for (const PointDoublet& e : field.doublets) add(e.position, sphereRadius(std::abs(e.strength), stream));
     }
     const Vec3 size = box.size();
-    const double spacing = std::max({size.x, size.y, size.z}) / k_newtonGrid;
+    const double spacing = std::max({size.x, size.y, size.z}) / (field.wings.empty() ? k_newtonGrid : k_newtonGridWings);
     const auto count = [spacing](double side) { return std::max(1, static_cast<int>(std::lround(side / spacing))); };
     const int nx = count(size.x);
     const int ny = count(size.y);
@@ -142,7 +163,7 @@ std::vector<StagnationPoint> findStagnationPoints(const FlowField& field, const 
     const double tolerance = k_samePoint * box.diagonal();
     std::vector<StagnationPoint> points;
     for (const std::optional<Vec3>& p : found) {
-        if (!p || !box.contains(*p) || !field.inDomain(*p, tolerance)) continue;
+        if (!p || !box.contains(*p) || !field.inDomain(*p, tolerance) || onWing(field, *p)) continue;
         if (std::ranges::any_of(points, [&](const StagnationPoint& q) { return length(q.position - *p) < tolerance; })) continue;
         if (points.size() == k_maxPoints) return {};
         points.push_back({*p, eigen(field.velocityGradient(*p))});

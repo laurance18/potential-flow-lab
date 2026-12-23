@@ -2,6 +2,7 @@
 add_library(pfl_core STATIC
     vec2.hpp
     parallel.hpp
+    linear_solve.hpp linear_solve.cpp
     flow_element.hpp flow_element.cpp
     flow_field.hpp flow_field.cpp
     image_system.hpp image_system.cpp

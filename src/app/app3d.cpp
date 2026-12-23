@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -53,6 +54,14 @@ constexpr Color k_boxColor = rgba(74, 80, 98);
 constexpr Color k_wallFill = rgba(150, 165, 200, 46);
 constexpr Color k_wallEdge = rgba(190, 200, 225);
 constexpr Color k_pointColor = rgba(255, 255, 255);
+constexpr Color k_wingEdge = rgba(255, 225, 180);
+constexpr Color k_wingGrid = rgba(20, 20, 26, 130);
+constexpr Color k_wingImage = rgba(255, 205, 140, 80);
+constexpr Color k_wakeColor = rgba(255, 176, 70);
+constexpr double k_wakeRadius = 0.0014;     // of the strongest trailing vortex, in box diagonals
+constexpr double k_wingLineOffset = 0.0004; // box diagonals
+constexpr double k_negativeShare = 0.02;    // of that area with ΔCp < 0 before the scale goes below 0
+constexpr double k_loadingShare = 0.95;     // of the wings' area whose ΔCp fits on the colour scale
 
 constexpr int k_captureDelayFrames = 3; // so no menu or dialog is in a saved picture
 constexpr int k_batchWarmupFrames = 6;  // so the layout has settled
@@ -120,6 +129,8 @@ private:
     std::vector<Streamline> m_streamlines;
     std::vector<BodySurface> m_bodies;
     std::optional<double> m_lowestCp; // on the bodies
+    double m_loadingScale = 0.0;      // the ΔCp at the top of the wings' colours
+    bool m_negativeLoading = false;
     std::optional<double> m_wallLeakage;
     std::vector<std::string> m_warnings;
     bool m_flowDirty = true;
@@ -236,6 +247,8 @@ void App3D::frame(double dt) {
                                   .stagnationPoints = m_stagnationPoints,
                                   .speedScale = m_scene.view.showStreamlines || m_scene.view.showParticles ? k_speedScaleFactor * m_referenceSpeed : 0.0,
                                   .lowestCp = m_scene.view.showBodies ? m_lowestCp : std::nullopt,
+                                  .loadingScale = m_scene.view.showWings ? m_loadingScale : 0.0,
+                                  .negativeLoading = m_negativeLoading,
                                   .selected = capturing ? std::nullopt : m_selected,
                                   .controls = !capturing};
     const ViewportResult view = drawViewport(m_viewPos, m_viewSize, m_scene, m_model, content);
@@ -400,19 +413,22 @@ void App3D::setScene(Scene scene, std::filesystem::path path, const Example3D* e
 }
 
 // Ready to be moved in the Elements panel: a wall is the floor of the region, a source or doublet is in the
-// middle or, if that is taken, beside what is there. The free stream has no place.
+// middle or, if that is taken, beside what is there, or behind it for a wing. The free stream has no place.
 void App3D::addElement(ElementKind kind) {
     const Box3& box = m_scene.view.box;
     Vec3 position = box.center();
     if (kind != ElementKind::Wall) {
-        const double spacing = 0.2 * box.size().y;
+        const bool wing = kind == ElementKind::Wing;
+        const double spacing = 0.2 * (wing ? box.size().x : box.size().y);
         const auto taken = [&] {
             return std::ranges::any_of(m_scene.elements, [&](const SceneElement& element) {
                 const std::optional<Vec3> anchor = anchorPoint(element);
                 return kindOf(element) != ElementKind::Wall && anchor && length(*anchor - position) < 0.5 * spacing;
             });
         };
-        while (taken() && position.y + spacing < box.max.y) position.y += spacing;
+        double& along = wing ? position.x : position.y;
+        const double last = wing ? box.max.x : box.max.y;
+        while (taken() && along + spacing < last) along += spacing;
     }
     SceneElement element = defaultElement(kind, position);
     if (auto* wall = std::get_if<SymmetryPlane>(&element)) wall->point = {position.x, position.y, box.min.z};
@@ -540,6 +556,32 @@ void App3D::updateFlow() {
         const double lowest = pressureCoefficient(body.maxSpeed, m_model.freeStreamSpeed);
         m_lowestCp = std::min(m_lowestCp.value_or(-0.25), lowest);
     }
+    // The pressure difference is endless at a sharp leading edge, so the first panels of the tips may be far
+    // above the rest: the colours leave out the most loaded part of the wings.
+    std::vector<std::pair<double, double>> loading; // ΔCp and area of every panel
+    double area = 0.0;
+    for (std::size_t w = 0; w < m_model.wingLoads.size(); ++w) {
+        const VortexLattice& l = m_model.field.wings[w];
+        for (std::size_t k = 0; k < l.controlPoints.size(); ++k) {
+            const std::size_t corner = l.node(k / l.columns, k % l.columns);
+            const double size = length(cross(l.corners[corner + l.columns + 2] - l.corners[corner], l.corners[corner + 1] - l.corners[corner + l.columns + 1]));
+            loading.emplace_back(m_model.wingLoads[w].deltaCp[k], size);
+            area += size;
+        }
+    }
+    std::ranges::sort(loading, {}, [](const auto& panel) { return std::abs(panel.first); });
+    m_loadingScale = 0.0;
+    double covered = 0.0;
+    for (const auto& [value, size] : loading) {
+        m_loadingScale = std::abs(value);
+        covered += size;
+        if (covered >= k_loadingShare * area) break;
+    }
+    double negative = 0.0;
+    for (const auto& [value, size] : loading) {
+        if (std::signbit(value) && -value > 0.02 * m_loadingScale) negative += size;
+    }
+    m_negativeLoading = negative > k_negativeShare * area;
     buildMeshes();
 }
 
@@ -581,6 +623,23 @@ void App3D::buildMeshes() {
         addPolygon(translucent, outline, wall.normal.unit(), k_wallFill);
         for (std::size_t i = 0; i < outline.size(); ++i) addLine(lines, outline[i], outline[(i + 1) % outline.size()], k_wallEdge);
     }
+    for (std::size_t i = 0; i < m_model.field.wings.size(); ++i) {
+        const VortexLattice& lattice = m_model.field.wings[i];
+        const double offset = k_wingLineOffset * diagonal;
+        if (lattice.wing != i) { // an image: only its outline, behind the wall
+            if (view.showWings && view.showImages) {
+                FlowField everywhere;
+                addWingLines(lines, lattice, everywhere, k_wingImage, 0, offset);
+            }
+            continue;
+        }
+        if (view.showWings) {
+            const std::span<const double> deltaCp = i < m_model.wingLoads.size() ? std::span<const double>(m_model.wingLoads[i].deltaCp) : std::span<const double>();
+            addWing(opaque, lattice, deltaCp, m_model.field, [this](double v) { return static_cast<Color>(loadingColor(v, m_loadingScale)); });
+            addWingLines(lines, lattice, m_model.field, k_wingEdge, k_wingGrid, offset);
+        }
+        if (view.showWakes) addWake(opaque, lattice, m_model.field, view.box, k_wakeRadius * diagonal, k_wakeColor);
+    }
     m_renderer.setOpaque(opaque);
     m_renderer.setTranslucent(translucent);
     m_renderer.setLines(lines);
@@ -607,6 +666,7 @@ StatusLine App3D::statusLine() const {
     return {.streamlines = m_streamlines.size(),
             .stagnationPoints = m_stagnationPoints.size(),
             .wallLeakage = m_wallLeakage,
+            .wingLeakage = m_model.wings.empty() ? std::nullopt : std::optional(m_model.wingLeakage),
             .warnings = m_warnings};
 }
 

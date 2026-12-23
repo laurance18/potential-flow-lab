@@ -30,6 +30,16 @@ ImU32 pressureColor(double cp, double lowest, float alpha) {
         {neutral.x + (pole.x - neutral.x) * t, neutral.y + (pole.y - neutral.y) * t, neutral.z + (pole.z - neutral.z) * t, alpha});
 }
 
+ImU32 loadingColor(double deltaCp, double top) {
+    constexpr ImVec4 neutral{70.0f / 255.0f, 70.0f / 255.0f, 72.0f / 255.0f, 1.0f};
+    constexpr ImVec4 lifting{255.0f / 255.0f, 186.0f / 255.0f, 73.0f / 255.0f, 1.0f};
+    constexpr ImVec4 sinking{178.0f / 255.0f, 120.0f / 255.0f, 245.0f / 255.0f, 1.0f};
+    const float t = top > 0.0 ? static_cast<float>(std::clamp(std::abs(deltaCp) / top, 0.0, 1.0)) : 0.0f;
+    const ImVec4& pole = deltaCp >= 0.0 ? lifting : sinking;
+    return ImGui::ColorConvertFloat4ToU32(
+        {neutral.x + (pole.x - neutral.x) * t, neutral.y + (pole.y - neutral.y) * t, neutral.z + (pole.z - neutral.z) * t, 1.0f});
+}
+
 void drawArrowHead(ImDrawList* dl, ImVec2 tip, ImVec2 dir, float size, ImU32 colour) {
     const ImVec2 normal{-dir.y, dir.x};
     const ImVec2 base = tip - dir * size;
@@ -56,6 +66,20 @@ void drawDoubletGlyph(ImDrawList* dl, ImVec2 centre, float radius, ImVec2 axis, 
     dl->AddCircle(centre - normal * radius, radius, colour, 0, 1.5f * s);
     dl->AddLine(centre + axis * (1.4f * radius), centre - axis * (1.4f * radius), colour, 1.8f * s);
     drawArrowHead(dl, centre - axis * (2.2f * radius), -axis, 0.9f * radius + 2.0f * s, colour);
+}
+
+void drawWingIcon(ImDrawList* dl, ImVec2 centre, float size) {
+    const float s = uiScale();
+    const float h = 0.5f * size;
+    const auto at = [&](float x, float y) { return centre + ImVec2(x * h, y * h); };
+    // Seen from above, flying up the screen.
+    const std::array<ImVec2, 6> planform = {at(0.0f, -0.65f), at(0.92f, -0.05f), at(0.92f, 0.22f), at(0.0f, 0.0f), at(-0.92f, 0.22f), at(-0.92f, -0.05f)};
+    dl->AddConcavePolyFilled(planform.data(), static_cast<int>(planform.size()), fadeColor(k_sheetColor, 0.35f));
+    dl->AddPolyline(planform.data(), static_cast<int>(planform.size()), k_sheetColor, ImDrawFlags_Closed, 1.6f * s);
+    for (const float x : {-0.92f, -0.5f, 0.5f, 0.92f}) {
+        const bool tip = x < -0.6f || x > 0.6f;
+        dl->AddLine(at(x, tip ? 0.32f : 0.25f), at(x, tip ? 0.85f : 0.6f), fadeColor(k_vortexColor, tip ? 1.0f : 0.6f), (tip ? 1.8f : 1.2f) * s);
+    }
 }
 
 void drawToolIcon(ImDrawList* dl, ImVec2 c, float size, ElementKind kind) {

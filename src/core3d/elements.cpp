@@ -1,5 +1,7 @@
 #include "core3d/elements.hpp"
 
+#include "core/panel_geometry.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -22,6 +24,8 @@ std::string directionText(Direction d) {
     return std::format("azimuth {:.4g}°, elevation {:.4g}°", d.azimuth * k_degrees + 0.0, d.elevation * k_degrees + 0.0);
 }
 
+constexpr double k_maxWingAngle = 75.001 / k_degrees; // of sweep and dihedral
+
 bool finite(Direction d) { return std::isfinite(d.azimuth) && std::isfinite(d.elevation); }
 
 } // namespace
@@ -39,6 +43,7 @@ const char* kindName(ElementKind kind) {
     case ElementKind::Source: return "Source / sink";
     case ElementKind::Doublet: return "Doublet";
     case ElementKind::Wall: return "Symmetry wall";
+    case ElementKind::Wing: return "Wing";
     }
     return "";
 }
@@ -50,6 +55,7 @@ SceneElement defaultElement(ElementKind kind, Vec3 position) {
     case ElementKind::Doublet:
         return PointDoublet{.strength = sphereDoubletStrength(1.0, 1.0), .position = position, .axis = {}};
     case ElementKind::Wall: return SymmetryPlane{.point = position - Vec3{0.0, 0.0, 1.5}};
+    case ElementKind::Wing: return Wing{.position = position};
     }
     return UniformFlow{};
 }
@@ -64,6 +70,13 @@ std::string describe(const SceneElement& element) {
             },
             [](const SymmetryPlane& e) {
                 return std::format("through {}, normal {}", pointText(e.point), directionText(e.normal));
+            },
+            [](const Wing& e) {
+                const std::string section = e.nacaCamber != 0 ? std::format("NACA {}{}xx mean line", std::abs(e.nacaCamber), e.nacaPosition)
+                                                              : std::string("flat section");
+                return std::format("{}span {:.4g}, area {:.4g}, aspect ratio {:.4g}, {}{}, incidence {:.4g}° at {}",
+                                   e.planform == Planform::Elliptical ? "elliptical, " : "", e.span, e.area(), e.aspectRatio(), section,
+                                   e.nacaCamber < 0 ? " upside down" : "", e.incidence * k_degrees + 0.0, pointText(e.position));
             },
         },
         element);
@@ -91,6 +104,26 @@ std::optional<std::string> elementError(const SceneElement& element) {
                 if (!isFinite(e.point) || !finite(e.normal)) return "Every parameter must be a finite number.";
                 return std::nullopt;
             },
+            [](const Wing& e) -> std::optional<std::string> {
+                for (const double v : {e.span, e.rootChord, e.tipChord, e.sweep, e.dihedral, e.incidence, e.twist, e.bank, e.heading}) {
+                    if (!std::isfinite(v)) return "Every parameter must be a finite number.";
+                }
+                if (!isFinite(e.position)) return "Every parameter must be a finite number.";
+                if (!(e.span > 0.0) || !(e.rootChord > 0.0)) return "The span and the root chord must be positive.";
+                if (!(e.tipChord >= 0.0)) return "The tip chord must not be negative.";
+                if (std::abs(e.sweep) > k_maxWingAngle || std::abs(e.dihedral) > k_maxWingAngle) {
+                    return "The sweep and the dihedral must be between -75° and 75°.";
+                }
+                if (std::abs(e.nacaCamber) > 9 || e.nacaPosition < 1 || e.nacaPosition > 9) {
+                    return "The camber must be 0 to 9 % of the chord, at 1 to 9 tenths of it.";
+                }
+                if (e.chordPanels < 1 || e.chordPanels > k_maxChordPanels || e.spanPanels < 2 || e.spanPanels > k_maxSpanPanels ||
+                    e.spanPanels % 2 != 0) {
+                    return std::format("The lattice needs 1 to {} panels along the chord and an even number up to {} along the span.",
+                                       k_maxChordPanels, k_maxSpanPanels);
+                }
+                return std::nullopt;
+            },
         },
         element);
 }
@@ -99,8 +132,57 @@ std::optional<Vec3> anchorPoint(const SceneElement& element) {
     if (const auto* source = std::get_if<PointSource>(&element)) return source->position;
     if (const auto* doublet = std::get_if<PointDoublet>(&element)) return doublet->position;
     if (const auto* wall = std::get_if<SymmetryPlane>(&element)) return wall->point;
+    if (const auto* wing = std::get_if<Wing>(&element)) return wing->position;
     return std::nullopt;
 }
+
+double Wing::area() const {
+    return planform == Planform::Elliptical ? 0.25 * std::numbers::pi * span * rootChord : 0.5 * span * (rootChord + tipChord);
+}
+
+double Wing::meanChord() const {
+    if (planform == Planform::Elliptical) return 8.0 * rootChord / (3.0 * std::numbers::pi);
+    return 2.0 / 3.0 * (rootChord + tipChord - rootChord * tipChord / (rootChord + tipChord));
+}
+
+double Wing::chordAt(double eta) const {
+    if (planform == Planform::Elliptical) return rootChord * std::sqrt(std::max(1.0 - eta * eta, 0.0));
+    return rootChord + (tipChord - rootChord) * std::abs(eta);
+}
+
+Vec3 Wing::turned(Vec3 v) const {
+    const double cb = std::cos(bank);
+    const double sb = std::sin(bank);
+    v = {v.x, cb * v.y + sb * v.z, cb * v.z - sb * v.y};
+    const double ch = std::cos(heading);
+    const double sh = std::sin(heading);
+    return {ch * v.x - sh * v.y, sh * v.x + ch * v.y, v.z};
+}
+
+Vec3 Wing::surfacePoint(double eta, double x) const {
+    const double chord = chordAt(eta);
+    const double y = 0.5 * span * eta;
+    // The section about its quarter-chord point, turned by its twist; then the whole wing by its incidence.
+    const double back = (x - 0.25) * chord;
+    const double up = pfl::nacaCamber(0.01 * nacaCamber, 0.1 * nacaPosition, x) * chord;
+    const double ct = std::cos(twist * std::abs(eta));
+    const double st = std::sin(twist * std::abs(eta));
+    const double px = std::abs(y) * std::tan(sweep) + ct * back + st * up;
+    const double pz = std::abs(y) * std::tan(dihedral) + ct * up - st * back;
+    const double ci = std::cos(incidence);
+    const double si = std::sin(incidence);
+    return position + turned({ci * px + si * pz, y, ci * pz - si * px});
+}
+
+Vec3 Wing::meanQuarterChord() const {
+    const double y = planform == Planform::Elliptical ? 2.0 * span / (3.0 * std::numbers::pi)
+                                                      : span / 6.0 * (rootChord + 2.0 * tipChord) / (rootChord + tipChord);
+    const double px = y * std::tan(sweep);
+    const double pz = y * std::tan(dihedral);
+    return position + turned({std::cos(incidence) * px + std::sin(incidence) * pz, 0.0, std::cos(incidence) * pz - std::sin(incidence) * px});
+}
+
+double angleOfAttack(const Wing& wing, Vec3 stream) { return std::atan2(dot(stream, wing.normalAxis()), dot(stream, wing.chordAxis())); }
 
 Gradient& Gradient::operator+=(const Gradient& o) {
     xx += o.xx;

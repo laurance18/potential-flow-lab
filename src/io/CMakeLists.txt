@@ -28,7 +28,14 @@ pfl_embed_resources(pfl_examples
         examples/3d/rankine_ovoid.json
         examples/3d/sphere_over_ground.json
         examples/3d/two_spheres.json
-        examples/3d/source_and_sink.json)
+        examples/3d/source_and_sink.json
+        examples/3d/wing_rectangular.json
+        examples/3d/wing_swept.json
+        examples/3d/wing_delta.json
+        examples/3d/wing_elliptical.json
+        examples/3d/wing_and_tail.json
+        examples/3d/wing_ground_effect.json
+        examples/3d/wing_formation.json)
 
 add_library(pfl_io STATIC
     scene_io.hpp scene_io.cpp

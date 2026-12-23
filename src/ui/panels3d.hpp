@@ -67,6 +67,7 @@ struct StatusLine {
     std::size_t streamlines = 0;
     std::size_t stagnationPoints = 0;
     std::optional<double> wallLeakage; // largest |v . n| / |V| on the walls
+    std::optional<double> wingLeakage; // ... and on the wings
     std::vector<std::string> warnings;
 };
 void drawStatusLine(ImVec2 pos, ImVec2 size, const StatusLine& status);

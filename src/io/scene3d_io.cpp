@@ -44,6 +44,23 @@ constexpr Example3D k_examples[] = {
      "Two doublets across the stream. The flow is fastest between them. Each one disturbs the other,\n"
      "so the bodies are only nearly spheres."},
     {"source_and_sink.json", "Source and sink", "A source Λ = 4π and an equal sink, without a stream."},
+    {"wing_rectangular.json", "Wing: rectangular",
+     "A flat wing of aspect ratio 5 at α = 6°. The pressure difference drives air round the tips, which\n"
+     "leaves two trailing vortices, lowers the lift and causes induced drag."},
+    {"wing_swept.json", "Wing: swept and tapered",
+     "28° sweep, 5° dihedral, a NACA 24xx mean line and 3° of washout (tips turned nose down)."},
+    {"wing_delta.json", "Wing: delta",
+     "A slender triangle at α = 8°. On a real delta wing the flow leaves the sharp leading edges and rolls\n"
+     "up into vortices that add lift; potential flow does not show them."},
+    {"wing_elliptical.json", "Wing: elliptical",
+     "The planform with the least induced drag: its span efficiency is 1 and C_Di = C_L²/(π AR)."},
+    {"wing_and_tail.json", "Wing and tail",
+     "The tail at 0° sits in the downwash of the wing, so the stream meets it from above and pushes it down."},
+    {"wing_ground_effect.json", "Wing in ground effect",
+     "A wing 0.6 chords above a wall. Its image pushes the tip vortices apart: more lift for less drag.\n"
+     "Drag the wall's z₀ down to see the effect fade."},
+    {"wing_formation.json", "Two wings in formation",
+     "The rear wing flies in the upwash beside the other's tip vortex and needs less thrust, as birds in a V."},
 };
 
 json directionToJson(json j, Direction d) {
@@ -63,6 +80,26 @@ json elementToJson(const SceneElement& element) {
         return directionToJson({{"type", "doublet"}, {"strength", e->strength}, {"x", e->position.x}, {"y", e->position.y}, {"z", e->position.z}},
                                e->axis);
     }
+    if (const auto* e = std::get_if<Wing>(&element)) {
+        return {{"type", "wing"},
+                {"x", e->position.x},
+                {"y", e->position.y},
+                {"z", e->position.z},
+                {"planform", e->planform == Planform::Elliptical ? "elliptical" : "tapered"},
+                {"span", e->span},
+                {"root_chord", e->rootChord},
+                {"tip_chord", e->tipChord},
+                {"sweep_deg", e->sweep * k_degrees},
+                {"dihedral_deg", e->dihedral * k_degrees},
+                {"incidence_deg", e->incidence * k_degrees},
+                {"twist_deg", e->twist * k_degrees},
+                {"bank_deg", e->bank * k_degrees},
+                {"heading_deg", e->heading * k_degrees},
+                {"naca_camber", e->nacaCamber},
+                {"naca_position", e->nacaPosition},
+                {"chord_panels", e->chordPanels},
+                {"span_panels", e->spanPanels}};
+    }
     const auto& e = std::get<SymmetryPlane>(element);
     return directionToJson({{"type", "wall"}, {"x", e.point.x}, {"y", e.point.y}, {"z", e.point.z}}, e.normal);
 }
@@ -77,6 +114,25 @@ SceneElement elementFromJson(const json& j) {
     if (type == "source") return PointSource{.strength = num("strength"), .position = point()};
     if (type == "doublet") return PointDoublet{.strength = num("strength"), .position = point(), .axis = direction()};
     if (type == "wall") return SymmetryPlane{.point = point(), .normal = direction()};
+    if (type == "wing") {
+        Wing w{.position = point(), .span = num("span"), .rootChord = num("root_chord")};
+        const std::string planform = j.value("planform", std::string("tapered"));
+        if (planform == "elliptical") w.planform = Planform::Elliptical;
+        else if (planform != "tapered") throw std::runtime_error("unknown planform \"" + planform + "\"");
+        const auto angle = [&j](const char* key, double otherwise) { return j.contains(key) ? j.at(key).get<double>() / k_degrees : otherwise; };
+        w.tipChord = j.value("tip_chord", w.rootChord);
+        w.sweep = angle("sweep_deg", w.sweep);
+        w.dihedral = angle("dihedral_deg", w.dihedral);
+        w.incidence = angle("incidence_deg", w.incidence);
+        w.twist = angle("twist_deg", w.twist);
+        w.bank = angle("bank_deg", w.bank);
+        w.heading = angle("heading_deg", w.heading);
+        w.nacaCamber = j.value("naca_camber", w.nacaCamber);
+        w.nacaPosition = j.value("naca_position", w.nacaPosition);
+        w.chordPanels = j.value("chord_panels", w.chordPanels);
+        w.spanPanels = j.value("span_panels", w.spanPanels);
+        return w;
+    }
     throw std::runtime_error("unknown element type \"" + type + "\"");
 }
 
@@ -107,6 +163,8 @@ json viewToJson(const ViewSettings& v) {
             {"bodies", v.showBodies},
             {"particles", v.showParticles},
             {"stagnation_points", v.showStagnationPoints},
+            {"wings", v.showWings},
+            {"wakes", v.showWakes},
             {"show_images", v.showImages},
             {"axes", v.showAxes}};
 }
@@ -140,6 +198,8 @@ ViewSettings viewFromJson(const json& j) {
     v.showBodies = j.value("bodies", v.showBodies);
     v.showParticles = j.value("particles", v.showParticles);
     v.showStagnationPoints = j.value("stagnation_points", v.showStagnationPoints);
+    v.showWings = j.value("wings", v.showWings);
+    v.showWakes = j.value("wakes", v.showWakes);
     v.showImages = j.value("show_images", v.showImages);
     v.showAxes = j.value("axes", v.showAxes);
     return v;

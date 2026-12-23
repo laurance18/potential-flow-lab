@@ -11,6 +11,9 @@
 // returns from +a, so an axis along the free stream makes a body, here a sphere of radius
 // R = (mu / (2 pi V_inf))^(1/3). mu is Anderson's strength, without the 1/(2 pi) of the 2D app.
 //
+// A wing has no formula of its own: it is a lifting surface whose vortices are solved for together with
+// the rest of the flow (vortex_lattice.hpp). Here is only its shape.
+//
 // The axes are right-handed with z up. Pure math, no graphics.
 #pragma once
 
@@ -71,12 +74,56 @@ struct SymmetryPlane {
     friend bool operator==(const SymmetryPlane&, const SymmetryPlane&) = default;
 };
 
-using SceneElement = std::variant<UniformFlow, PointSource, PointDoublet, SymmetryPlane>;
+enum class Planform { Tapered, Elliptical };
+
+inline constexpr int k_maxChordPanels = 16;
+inline constexpr int k_maxSpanPanels = 60;
+
+// A thin wing: its camber surface, without thickness. In its own axes x runs back along the chord, y to
+// the right wing tip and z up, so an unturned wing meets a stream along +x. The quarter-chord points of
+// its sections lie on a straight line from the root to each tip.
+struct Wing {
+    Vec3 position; // the quarter-chord point of the root (the middle of the wing)
+    Planform planform = Planform::Tapered;
+    double span = 4.0;      // b, from tip to tip across the stream
+    double rootChord = 1.0;
+    double tipChord = 1.0;  // tapered wings only; an elliptical one ends in points
+    double sweep = 0.0;     // of the quarter-chord line, > 0 back towards the tips (radians, like all angles)
+    double dihedral = 0.0;  // > 0: tips up
+    double incidence = std::numbers::pi / 36.0; // nose up, about the y axis
+    double twist = 0.0;     // of the tips against the root, growing evenly along the span; > 0 nose up
+    double bank = 0.0;      // > 0: right tip down; 90 degrees makes a fin
+    double heading = 0.0;   // turns the wing about z, counter-clockwise from above, as a stream's azimuth
+    int nacaCamber = 0;     // mean line NACA m p, as ThinAirfoil: camber m in % of the chord (0: flat) ...
+    int nacaPosition = 4;   // ... at p tenths of the chord
+    int chordPanels = 6;    // the lattice: panels along the chord
+    int spanPanels = 24;    // ... and from tip to tip (even)
+
+    double area() const;         // S, of the flat planform
+    double aspectRatio() const { return span * span / area(); }
+    double meanChord() const;    // the mean aerodynamic chord, int c^2 dy / S
+    double chordAt(double eta) const; // eta = y / (b / 2), from -1 at the left tip to 1 at the right one
+    // A point of the camber surface: x from 0 at the leading edge to 1 at the trailing edge.
+    Vec3 surfacePoint(double eta, double x) const;
+    Vec3 meanQuarterChord() const; // the quarter-chord point of the mean aerodynamic chord, in the plane of symmetry
+    // The wing's own axes in space, before incidence.
+    Vec3 turned(Vec3 v) const;
+    Vec3 spanAxis() const { return turned({0.0, 1.0, 0.0}); }  // to the right
+    Vec3 chordAxis() const { return turned({std::cos(incidence), 0.0, -std::sin(incidence)}); } // back along the root chord
+    Vec3 normalAxis() const { return cross(chordAxis(), spanAxis()); }                          // up from the root chord
+
+    friend bool operator==(const Wing&, const Wing&) = default;
+};
+
+// The angle of attack of the root chord in `stream`, seen along the span: in (-pi, pi].
+double angleOfAttack(const Wing& wing, Vec3 stream);
+
+using SceneElement = std::variant<UniformFlow, PointSource, PointDoublet, SymmetryPlane, Wing>;
 
 // One per SceneElement alternative, in the same order.
-enum class ElementKind { Uniform, Source, Doublet, Wall };
-inline constexpr std::array<ElementKind, 4> k_elementKinds = {ElementKind::Uniform, ElementKind::Source,
-                                                               ElementKind::Doublet, ElementKind::Wall};
+enum class ElementKind { Uniform, Source, Doublet, Wall, Wing };
+inline constexpr std::array<ElementKind, 5> k_elementKinds = {ElementKind::Uniform, ElementKind::Source, ElementKind::Doublet,
+                                                               ElementKind::Wall, ElementKind::Wing};
 
 inline ElementKind kindOf(const SceneElement& element) { return static_cast<ElementKind>(element.index()); }
 const char* kindName(ElementKind kind);

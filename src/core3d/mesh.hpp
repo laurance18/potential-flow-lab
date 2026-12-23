@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace pfl::flow3d {
@@ -54,6 +55,20 @@ void addBall(Mesh& mesh, Vec3 center, double radius, Color color);
 // The body's surface coloured by `color` of the speed; an open end is covered with a flat grey cap.
 // Parts behind a wall are left out.
 void addBody(Mesh& mesh, const BodySurface& body, const FlowField& field, const std::function<Color(double)>& color);
+
+// The panels of a wing, each in the `color` of its pressure difference (`deltaCp`, as in WingLoads; all
+// neutral if it is empty). Parts behind a wall are left out, here and below.
+void addWing(Mesh& mesh, const VortexLattice& lattice, std::span<const double> deltaCp, const FlowField& field,
+             const std::function<Color(double)>& color);
+
+// The edges of the wing, and with `grid` those of its panels, just off both sides of the surface so that it
+// does not hide them.
+void addWingLines(std::vector<LineVertex>& lines, const VortexLattice& lattice, const FlowField& field, Color edge, Color grid,
+                  double offset);
+
+// The trailing vortices up to where they leave the box, as tubes: the strongest has the radius `radius`, and the
+// area of the others goes with their strength.
+void addWake(Mesh& mesh, const VortexLattice& lattice, const FlowField& field, const Box3& box, double radius, Color color);
 
 // A flat convex polygon.
 void addPolygon(Mesh& mesh, const std::vector<Vec3>& corners, Vec3 normal, Color color);

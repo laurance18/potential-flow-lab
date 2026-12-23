@@ -20,6 +20,8 @@ struct ViewportContent {
     std::span<const StagnationPoint> stagnationPoints;
     double speedScale = 0.0;           // the speed at the top of the colour scale; 0 hides the scale
     std::optional<double> lowestCp;    // bottom of the Cp scale, if a body is coloured by Cp
+    double loadingScale = 0.0;         // the ΔCp at the top of the wings' colour scale; 0 hides it
+    bool negativeLoading = false;      // some ΔCp is below 0, so the scale goes down to -loadingScale
     std::optional<std::size_t> selected;
     bool controls = true; // the view buttons; off while an image is saved
 };

@@ -3,6 +3,7 @@
 add_library(pfl_core3d STATIC
     vec3.hpp
     elements.hpp elements.cpp
+    vortex_lattice.hpp vortex_lattice.cpp
     flow_field.hpp flow_field.cpp
     camera.hpp camera.cpp
     scene.hpp scene.cpp

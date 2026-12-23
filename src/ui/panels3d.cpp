@@ -5,12 +5,16 @@
 #include "ui/style.hpp"
 #include "ui/viewport3d.hpp"
 
+#include <implot.h>
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <string>
 #include <variant>
+#include <vector>
 
 namespace pfl::flow3d {
 namespace {
@@ -18,6 +22,7 @@ namespace {
 constexpr double k_degrees = 180.0 / std::numbers::pi;
 constexpr double k_largest = 1e6;       // of any parameter, so nothing overflows
 constexpr double k_smallestSide = 1e-3; // of the region shown
+constexpr float k_wingResultsShare = 0.45f; // of the height of the Elements panel
 constexpr ImVec4 k_warningText{1.0f, 0.8f, 0.35f, 1.0f};
 constexpr ImGuiWindowFlags k_fixedPanel = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
@@ -54,10 +59,67 @@ bool dragPoint(Vec3& p, double speed, const char* what) {
     return changed;
 }
 
+bool dragCount(const char* label, int& value, int low, int high, int step, const char* help) {
+    ImGui::SetNextItemWidth(130.0f * uiScale());
+    int steps = value / step;
+    const bool changed = ImGui::SliderInt(label, &steps, low / step, high / step, std::to_string(value).c_str(), ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("%s", help);
+    if (changed) value = steps * step;
+    return changed;
+}
+
 void note(const std::string& text) {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("%s", text.c_str());
     ImGui::PopTextWrapPos();
+}
+
+bool drawWingFields(Wing& wing, const FlowModel& model, double moveSpeed) {
+    bool changed = false;
+    int planform = static_cast<int>(wing.planform);
+    ImGui::SetNextItemWidth(130.0f * uiScale());
+    if (ImGui::Combo("Planform", &planform, "Tapered\0Elliptical\0")) {
+        wing.planform = static_cast<Planform>(planform);
+        changed = true;
+    }
+    ImGui::SetItemTooltip("Tapered: the chord changes evenly from the root to the tips (equal chords: a rectangle; no tip\n"
+                          "chord and sweep: a delta). Elliptical: the chord follows an ellipse, which gives the least drag.");
+    const double lengthSpeed = 0.01;
+    changed |= dragNumber("Span b", wing.span, lengthSpeed, "From wing tip to wing tip", 0.01, 1e4);
+    changed |= dragNumber("Root chord", wing.rootChord, lengthSpeed, "Chord in the middle of the wing", 0.01, 1e4);
+    if (wing.planform == Planform::Tapered) {
+        changed |= dragNumber("Tip chord", wing.tipChord, lengthSpeed, "Chord at the tips; 0 makes them pointed", 0.0, 1e4);
+    }
+    changed |= dragDegrees("Incidence [°]", wing.incidence, -90.0, 90.0,
+                           "Angle of the root chord, nose up. In a horizontal stream it is the angle of attack α");
+    changed |= dragDegrees("Sweep [°]", wing.sweep, -75.0, 75.0, "Of the quarter-chord line, back towards the tips");
+    changed |= dragDegrees("Dihedral [°]", wing.dihedral, -75.0, 75.0, "Raises the tips");
+    changed |= dragDegrees("Twist [°]", wing.twist, -45.0, 45.0, "Of the tips against the root, nose up; negative values unload the tips (washout)");
+    ImGui::SetNextItemWidth(130.0f * uiScale());
+    changed |= ImGui::SliderInt("Camber m [%]", &wing.nacaCamber, -9, 9, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("Height of the NACA 4-digit mean line, in %% of the chord: 2 for a NACA 2412. 0: a flat section.\n"
+                          "The wing has no thickness, as in thin-airfoil theory.");
+    if (wing.nacaCamber != 0) {
+        ImGui::SetNextItemWidth(130.0f * uiScale());
+        changed |= ImGui::SliderInt("Position p", &wing.nacaPosition, 1, 9, "%d/10 chord", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("Where the mean line is highest, in tenths of the chord: 4 for a NACA 2412");
+    }
+    changed |= dragPoint(wing.position, moveSpeed, "root's quarter-chord point");
+    if (ImGui::TreeNode("Attitude and lattice")) {
+        changed |= dragDegrees("Bank [°]", wing.bank, -180.0, 180.0, "Turns the wing about the stream: right tip down. 90° makes a fin");
+        changed |= dragDegrees("Heading [°]", wing.heading, -360.0, 360.0, "Turns the wing seen from above, counter-clockwise, as the azimuth of a stream");
+        changed |= dragCount("Chord panels", wing.chordPanels, 1, k_maxChordPanels, 1, "Vortex rings from the leading to the trailing edge");
+        changed |= dragCount("Span panels", wing.spanPanels, 2, k_maxSpanPanels, 2, "Vortex rings from tip to tip, closer together at the tips");
+        ImGui::TreePop();
+    }
+    std::string text = std::format("Area S = {:.4g}, aspect ratio b²/S = {:.4g}.", wing.area(), wing.aspectRatio());
+    if (model.freeStreamSpeed > 0.0) {
+        text += std::format(" Angle of attack α = {:.4g}°.", angleOfAttack(wing, model.field.freeStream) * k_degrees + 0.0);
+    } else {
+        text += " A wing needs a uniform flow to lift.";
+    }
+    note(text);
+    return changed;
 }
 
 bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed) {
@@ -102,6 +164,7 @@ bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed)
         }
         return changed;
     }
+    if (auto* wing = std::get_if<Wing>(&element)) return drawWingFields(*wing, model, moveSpeed);
     auto& wall = std::get<SymmetryPlane>(element);
     bool changed = dragPoint(wall.point, moveSpeed, "point on the wall");
     changed |= dragDirection(wall.normal, "wall's normal");
@@ -110,7 +173,7 @@ bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed)
         changed = true;
     }
     ImGui::SetItemTooltip("Turn the normal round: the fluid moves to the other side of the wall.");
-    note("The fluid is on the side the normal points to. Sources and doublets are mirrored behind the wall, and the "
+    note("The fluid is on the side the normal points to. Sources, doublets and wings are mirrored behind the wall, and the "
          "uniform flow keeps only its part along it.");
     return changed;
 }
@@ -144,6 +207,103 @@ void drawBodies(std::span<const BodySurface> bodies, const FlowModel& model) {
     }
     if (sphere) row("exact sphere", 1.5);
     ImGui::EndTable();
+}
+
+void drawWings(const FlowModel& model) {
+    ImGui::SeparatorText("Wings");
+    const std::vector<WingLoads>& wings = model.wingLoads;
+    if (wings.empty()) {
+        note("The loads need a uniform flow.");
+        return;
+    }
+    const auto name = [](const WingLoads& w) { return std::format("#{}", w.element + 1); };
+    if (ImGui::BeginTable("##wings", 5, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        const auto heading = [](const char* label, const char* help) {
+            ImGui::TableNextColumn();
+            ImGui::TableHeader(label);
+            ImGui::SetItemTooltip("%s", help);
+        };
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        heading("Wing", "The number of the element");
+        heading("α", "Angle of attack of the root chord");
+        heading("C_L", "Lift, at right angles to the stream and the span, over ½ρV∞²S");
+        heading("C_Di", "Induced drag over ½ρV∞²S: the price of lift on a wing of finite span. Below 0, the flow of\nthe other elements pulls the wing forward.");
+        heading("C_m", "Pitching moment about the quarter-chord point of the mean aerodynamic chord, over\n½ρV∞²S times that chord; > 0 nose up");
+        for (const WingLoads& w : wings) {
+            ImGui::TableNextRow();
+            const auto cell = [](const std::string& text) {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(text.c_str());
+            };
+            cell(name(w));
+            cell(std::format("{:.2f}°", w.alpha * k_degrees + 0.0));
+            cell(std::format("{:.4f}", w.lift));
+            cell(std::format("{:.5f}", w.inducedDrag));
+            cell(std::format("{:.4f}", w.moment));
+        }
+        ImGui::EndTable();
+    }
+    const bool alone = wings.size() == 1 && model.field.wings.size() == 1 && model.field.sources.empty() && model.field.doublets.empty();
+    if (alone && wings[0].inducedDrag > 0.0) {
+        note(std::format("Span efficiency e = C_L² / (π AR C_Di) = {:.4f}; 1 is the best a flat wing can do, with an elliptical lift "
+                         "distribution.", wings[0].spanEfficiency()));
+    } else if (wings.size() > 1) {
+        double sum = 0.0;
+        for (const WingLoads& w : wings) sum += w.inducedDrag * w.shape.area();
+        std::string text = std::format("Induced drag of all of them, D / ½ρV∞² = {:.5f}", sum);
+        // Bodies pull on the wings too, and that is not in the wake.
+        if (model.field.sources.empty() && model.field.doublets.empty()) text += std::format("; from their wakes alone {:.5f}", model.wakeDragArea);
+        note(text + ".");
+    }
+
+    const float s = uiScale();
+    constexpr ImPlotFlags flags = ImPlotFlags_NoTitle | ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMouseText;
+    if (!ImPlot::BeginPlot("##span-load", ImVec2(-1.0f, std::max(170.0f * s, ImGui::GetContentRegionAvail().y)), flags)) return;
+    ImPlot::SetupAxis(ImAxis_X1, "2y/b, left tip to right tip");
+    ImPlot::SetupAxis(ImAxis_Y1, "c_l c / (S/b)", ImPlotAxisFlags_AutoFit);
+    ImPlot::SetupAxisLimits(ImAxis_X1, -1.05, 1.05, ImPlotCond_Always);
+    ImPlot::SetupLegend(ImPlotLocation_South, ImPlotLegendFlags_Outside | ImPlotLegendFlags_Horizontal);
+    const double zero = 0.0;
+    ImPlot::PlotInfLines("##zero", &zero, 1,
+                         {ImPlotProp_LineColor, IM_COL32(150, 150, 150, 120), ImPlotProp_Flags,
+                          static_cast<int>(ImPlotItemFlags_NoLegend) | static_cast<int>(ImPlotInfLinesFlags_Horizontal)});
+    for (std::size_t i = 0; i < wings.size() && i < k_bodyColors.size(); ++i) {
+        const WingLoads& w = wings[i];
+        const double mean = w.shape.area() / w.shape.span;
+        // The load falls to 0 at the tips.
+        std::vector<double> x = {-1.0};
+        std::vector<double> y = {0.0};
+        for (const SpanStation& station : w.stations) {
+            x.push_back(station.eta);
+            y.push_back(station.lift * station.chord / mean);
+        }
+        x.push_back(1.0);
+        y.push_back(0.0);
+        if (wings.size() == 1) {
+            // The ellipse with the same lift.
+            constexpr int n = 81;
+            std::vector<double> ex;
+            std::vector<double> ey;
+            for (int k = 0; k < n; ++k) {
+                const double angle = std::numbers::pi * k / (n - 1);
+                ex.push_back(-std::cos(angle));
+                ey.push_back(4.0 / std::numbers::pi * w.lift * std::sin(angle));
+            }
+            ImPlot::PlotLine("Elliptical, same lift", ex.data(), ey.data(), n, {ImPlotProp_LineColor, IM_COL32(150, 150, 158, 160), ImPlotProp_LineWeight, 4.0f * s});
+        }
+        ImPlot::PlotLine(std::format("Wing {}", name(w)).c_str(), x.data(), y.data(), static_cast<int>(x.size()),
+                         {ImPlotProp_LineColor, k_bodyColors[i], ImPlotProp_LineWeight, 2.0f * s});
+    }
+    if (ImPlot::IsPlotHovered()) {
+        const double eta = ImPlot::GetPlotMousePos().x;
+        std::string text = std::format("2y/b = {:.3f}", eta);
+        for (const WingLoads& w : wings) {
+            const auto nearest = std::ranges::min_element(w.stations, {}, [eta](const SpanStation& t) { return std::abs(t.eta - eta); });
+            text += std::format("\nWing {}: c_l = {:.4f}, chord {:.4g}, Γ = {:.4g}", name(w), nearest->lift, nearest->chord, nearest->circulation);
+        }
+        ImGui::SetTooltip("%s", text.c_str());
+    }
+    ImPlot::EndPlot();
 }
 
 void drawViewMenu(Scene& scene, const MenuState& state, MenuActions& actions) {
@@ -201,6 +361,12 @@ void drawViewMenu(Scene& scene, const MenuState& state, MenuActions& actions) {
     changed |= ImGui::Checkbox("Body surfaces, coloured by Cp", &view.showBodies);
     ImGui::SetItemTooltip("The stream surface that divides the oncoming stream from the flow inside the body,\n"
                           "traced from the stagnation point on its nose. Cp = 1 - |V|²/V∞².");
+    changed |= ImGui::Checkbox("Wings, coloured by ΔCp", &view.showWings);
+    ImGui::SetItemTooltip("ΔCp: the pressure below the wing minus that above it, over ½ρV∞². Each patch is a panel of\n"
+                          "the vortex lattice.");
+    changed |= ImGui::Checkbox("Trailing vortices", &view.showWakes);
+    ImGui::SetItemTooltip("The wake of every wing, brighter where the vortices are stronger. The model keeps it straight;\n"
+                          "a real one rolls up behind the tips.");
     changed |= ImGui::Checkbox("Stagnation points", &view.showStagnationPoints);
     changed |= ImGui::Checkbox("Tracer particles", &view.showParticles);
     changed |= ImGui::Checkbox("Wall images", &view.showImages);
@@ -298,7 +464,8 @@ std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size) {
         const ImVec2 min = ImGui::GetItemRectMin();
         const ImVec2 max = ImGui::GetItemRectMax();
         dl->AddRectFilled(min, max, ImGui::GetColorU32(background), 6.0f * s);
-        drawToolIcon(dl, (min + max) * 0.5f, 0.78f * button, icon);
+        if (kind == ElementKind::Wing) drawWingIcon(dl, (min + max) * 0.5f, 0.78f * button);
+        else drawToolIcon(dl, (min + max) * 0.5f, 0.78f * button, icon);
         ImGui::SetItemTooltip("Add: %s", kindName(kind));
         ImGui::PopID();
     }
@@ -316,6 +483,9 @@ ElementsPanelResult drawElementsPanel(ImVec2 pos, ImVec2 size, Scene& scene, con
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
     ImGui::Begin("##elements3d", nullptr, k_fixedPanel);
+    // The loads of the wings stay in sight below the list of elements, however long that is.
+    const bool wings = !model.wings.empty();
+    ImGui::BeginChild("##list", ImVec2(0.0f, wings ? -k_wingResultsShare * size.y : 0.0f));
     ImGui::SeparatorText("Elements");
     if (scene.elements.empty()) note("None yet. Click an icon on the left to add one.");
     const double moveSpeed = 0.002 * scene.view.box.diagonal();
@@ -349,7 +519,14 @@ ElementsPanelResult drawElementsPanel(ImVec2 pos, ImVec2 size, Scene& scene, con
         }
         ImGui::PopID();
     }
-    if (!scene.elements.empty()) drawBodies(bodies, model);
+    const bool onlyWings = wings && model.field.sources.empty() && model.field.doublets.empty();
+    if (!scene.elements.empty() && !onlyWings) drawBodies(bodies, model);
+    ImGui::EndChild();
+    if (wings) {
+        ImGui::BeginChild("##wings-results", ImVec2(0.0f, 0.0f));
+        drawWings(model);
+        ImGui::EndChild();
+    }
     ImGui::End();
     return result;
 }
@@ -375,6 +552,11 @@ void drawStatusLine(ImVec2 pos, ImVec2 size, const StatusLine& status) {
         separator();
         ImGui::Text("Walls: max |v·n| / |V| = %.1e", *status.wallLeakage);
         ImGui::SetItemTooltip("The flow through the walls, sampled across each of them: 0 for an exact wall.");
+    }
+    if (status.wingLeakage) {
+        separator();
+        ImGui::Text("Wings: max |v·n| / V∞ = %.1e", *status.wingLeakage);
+        ImGui::SetItemTooltip("The flow through the wings at the control points of their panels: 0 but for rounding.");
     }
     if (!status.warnings.empty()) {
         separator();

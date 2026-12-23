@@ -33,7 +33,8 @@ struct StreamlineSettings {
 };
 
 // The free stream's lines start where they enter the box, `density` of them across it. Without a free
-// stream they leave every source, end in every sink and loop round every doublet instead.
+// stream they leave every source, end in every sink and loop round every doublet instead. Wings in a
+// stream get a few more, close round each tip, where the grid would mostly miss the vortices.
 std::vector<Streamline> computeStreamlines(const FlowField& field, const StreamlineSettings& settings, double referenceSpeed);
 
 struct BodySurface {

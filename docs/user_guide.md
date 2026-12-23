@@ -551,6 +551,7 @@ element. Undo and Redo (Ctrl+Z, Ctrl+Y) work as in 2D.
 | Source / sink | φ = −Λ / 4πr | Volume flow rate Λ (negative: sink) and position |
 | Doublet | φ = μ cos θ / 4πr² | Strength μ, position and axis; θ is measured from the axis |
 | Symmetry wall | the images of the others | A point on the wall and its normal, which points into the fluid |
+| Wing | a lattice of vortex rings with a wake | Planform, span, chords, incidence, sweep, dihedral, twist, camber, position, attitude and number of panels |
 
 Directions are two angles: the **azimuth**, counter-clockwise from +x seen from above, and the
 **elevation** above the horizontal. The default, 0° and 0°, is +x.
@@ -559,10 +560,45 @@ Directions are two angles: the **azimuth**, counter-clockwise from +x seen from 
   Set **Sphere radius R** and the program works out μ.
 - A source in the stream makes a **half-body** whose radius tends to √(Λ / πV∞) downstream. A
   source with an equal sink downstream makes a closed **Rankine ovoid**.
-- A wall mirrors every source and doublet behind it and keeps only the part of the uniform flow
+- A wall mirrors every source, doublet and wing behind it and keeps only the part of the uniform flow
   along it. The region behind it is not part of the flow. The status bar shows the largest flow
   through the walls, which should be 0 apart from rounding. Parallel walls would need endless
   images; the program stops after a number of them and says so in a warning.
+
+### Wings
+
+A wing needs a uniform flow to lift. It is a thin surface: it has a camber line but no thickness, like
+the thin airfoils of the 2D mode. **Planform** is *Tapered* (equal chords make a rectangle, a tip chord
+of 0 with sweep makes a delta) or *Elliptical*. **Camber m** and **Position p** are the first two digits of
+a NACA 4-digit airfoil: 2 and 4 for a NACA 2412. **Attitude and lattice** holds the bank (90° makes a
+fin), the heading and the number of panels. Add as many wings as you like: each feels the flow
+of all the others, and walls mirror them, which gives the ground effect.
+
+The program covers the surface with vortex rings (the **vortex lattice method**) and finds their strengths so
+that no air goes through the wing at one point of each panel. The status bar shows the largest flow that is
+left there. The rings of the last row trail straight downstream, which is the Kutta condition.
+
+Below the elements, **Wings** lists for each one:
+
+| Number | Meaning |
+|---|---|
+| α | Angle of attack of the root chord |
+| C_L | Lift, over ½ρV∞²S. S is the area of the flat planform |
+| C_Di | Induced drag, the drag that comes with lift on a finite span. It is negative when the others' flow pulls the wing forward |
+| C_m | Pitching moment about the quarter chord of the mean aerodynamic chord, positive nose up |
+| e | Span efficiency, C_L² / (π AR C_Di), for a wing on its own: 1 for an elliptical lift distribution |
+
+The plot shows the lift along the span; for a single wing the grey curve is the ellipse with the same lift.
+With several wings the panel also adds up their drag and compares it with the drag found from the wakes
+alone, which should agree.
+
+What the model leaves out:
+
+- **Stall.** Above about 12° a real wing starts to stall; the program warns but goes on calculating.
+- **Friction and form drag.** C_Di is the only drag it knows.
+- **Leading-edge vortices** on slender delta wings, which add lift in reality.
+- **Rolling up of the wake.** It stays flat and straight, which hardly changes the loads.
+- **Thickness.** Very close to the leading edge a few streamlines may slip between the panels.
 
 ### What is drawn
 
@@ -573,6 +609,9 @@ Directions are two angles: the **azimuth**, counter-clockwise from +x seen from 
   nose, follows the streamlines that leave it and joins them into a surface. The panel lists each
   body with its highest speed and lowest Cp. A lone sphere is compared with the exact values,
   1.5 V∞ and −1.25. *Open* means that the body runs out of the region.
+- **Wings**, coloured by ΔCp, the pressure below minus the pressure above. It peaks at the leading edge, and the
+  scale leaves out the highest 5% of the area. **Trailing vortices** are the orange tubes behind a wing, thicker
+  where they are stronger. A few more streamlines start round the wing tips.
 - **Stagnation points** as white balls, and **tracer particles** carried by the flow.
 
 View → **Region shown** sets the limits of the box. Streamlines, bodies and particles are worked out
@@ -581,8 +620,8 @@ inside it.
 ### Files
 
 3D scenes are JSON files too, with their own format name. **File → Export image (PNG)...** saves the
-view as shown, without the buttons. The 3D mode does not yet have vortices, wings or panel bodies,
-CSV export, recordings or the physics checks window.
+view as shown, without the buttons. The 3D mode does not yet have vortices of its own, thick wings
+or panel bodies, CSV export, recordings or the physics checks window.
 
 ## Verifying the physics
 

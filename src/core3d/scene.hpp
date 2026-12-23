@@ -3,7 +3,8 @@
 // Walls use the method of images, as in 2D: a mirrored source keeps its strength, a mirrored doublet
 // has its axis mirrored, and a uniform flow keeps only its part along every wall. One wall, or walls
 // meeting at pi/k, close exactly; between parallel walls the images go on for ever, so they are cut
-// off and FlowModel::imagesExact is false.
+// off and FlowModel::imagesExact is false. A mirrored wing has the same circulation the other way round, and
+// the wings are solved with their images there.
 #pragma once
 
 #include "core3d/camera.hpp"
@@ -30,6 +31,8 @@ struct ViewSettings {
     bool showBodies = true;
     bool showParticles = true;
     bool showStagnationPoints = true;
+    bool showWings = true; // coloured by the pressure difference
+    bool showWakes = true; // ... with their trailing vortices
     bool showImages = true;
     bool showAxes = true;
 };
@@ -44,6 +47,11 @@ struct FlowModel {
     std::vector<SceneElement> images; // the wall images on their own, for drawing
     bool imagesExact = true;
     double freeStreamSpeed = 0.0; // the Cp reference
+    // One of each per wing, in the order of the scene and of FlowField::wings. No loads without a stream.
+    std::vector<Wing> wings;
+    std::vector<WingLoads> wingLoads;
+    double wakeDragArea = 0.0; // of all the wings together (vortex_lattice.hpp)
+    double wingLeakage = 0.0;
 };
 
 FlowModel buildFlowModel(const Scene& scene);

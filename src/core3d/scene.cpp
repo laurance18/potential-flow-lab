@@ -5,6 +5,8 @@
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <limits>
+#include <numbers>
 #include <span>
 #include <utility>
 #include <variant>
@@ -15,6 +17,8 @@ namespace {
 constexpr double k_tolerance = 1e-9;
 constexpr int k_maxGenerations = 24;
 constexpr std::size_t k_maxImagesPerElement = 48;
+constexpr std::size_t k_maxImagesPerWing = 8; // each costs as much as the wing itself
+constexpr double k_stallAngle = 12.0 * std::numbers::pi / 180.0;
 
 bool close(double a, double b) { return std::abs(a - b) <= k_tolerance * (1.0 + std::max(std::abs(a), std::abs(b))); }
 bool close(Vec3 a, Vec3 b) { return close(a.x, b.x) && close(a.y, b.y) && close(a.z, b.z); }
@@ -59,27 +63,31 @@ Vec3 alongWalls(Vec3 stream, std::span<const SymmetryPlane> walls) {
     return length(stream) > 1e-12 * speed ? stream : Vec3{};
 }
 
-// Every distinct mirror image of `elements`, generation by generation until no new ones appear.
-std::vector<SceneElement> buildImages(const std::vector<SceneElement>& elements, std::span<const SymmetryPlane> walls,
-                                      bool& exact) {
-    exact = true;
+bool same(const VortexLattice& a, const VortexLattice& b) { return a.wing == b.wing && coincide(a, b, 1e-6 * a.panelSize); }
+VortexLattice mirror(const VortexLattice& lattice, const SymmetryPlane& wall) { return mirrored(lattice, wall); }
+
+// Every distinct mirror image of `elements`, generation by generation until no new ones appear or there
+// are `most` of each. Sets `exact` to false in the second case.
+template <typename Element>
+std::vector<Element> buildImages(const std::vector<Element>& elements, std::span<const SymmetryPlane> walls, std::size_t most,
+                                 bool& exact) {
     if (elements.empty()) return {};
-    std::vector<SceneElement> all = elements;
-    std::vector<SceneElement> frontier = elements;
-    const std::size_t cap = elements.size() * (k_maxImagesPerElement + 1);
+    std::vector<Element> all = elements;
+    std::vector<Element> frontier = elements;
+    const std::size_t cap = elements.size() * (most + 1);
     for (int generation = 0; generation < k_maxGenerations && !frontier.empty() && all.size() < cap; ++generation) {
-        std::vector<SceneElement> next;
-        for (const SceneElement& e : frontier) {
+        std::vector<Element> next;
+        for (const Element& e : frontier) {
             for (const SymmetryPlane& wall : walls) {
-                SceneElement image = mirror(e, wall);
-                if (all.size() >= cap || std::ranges::any_of(all, [&](const SceneElement& o) { return same(o, image); })) continue;
+                Element image = mirror(e, wall);
+                if (all.size() >= cap || std::ranges::any_of(all, [&](const Element& o) { return same(o, image); })) continue;
                 all.push_back(image);
                 next.push_back(std::move(image));
             }
         }
         frontier = std::move(next);
     }
-    exact = frontier.empty() && all.size() < cap;
+    exact = exact && frontier.empty() && all.size() < cap;
     return {std::make_move_iterator(all.begin() + static_cast<std::ptrdiff_t>(elements.size())), std::make_move_iterator(all.end())};
 }
 
@@ -87,17 +95,88 @@ std::vector<SceneElement> buildImages(const std::vector<SceneElement>& elements,
 
 Vec3 reflect(Vec3 p, const SymmetryPlane& wall) { return p - wall.normal.unit() * (2.0 * wall.distance(p)); }
 
+namespace {
+
+// Solves for the wings in the flow of everything else.
+void addWings(const Scene& scene, FlowModel& model) {
+    std::vector<VortexLattice> lattices;
+    for (std::size_t i = 0; i < scene.elements.size(); ++i) {
+        if (const auto* wing = std::get_if<Wing>(&scene.elements[i])) {
+            lattices.push_back(makeLattice(*wing, i, lattices.size(), model.field.freeStream));
+        }
+    }
+    std::vector<VortexLattice> images = buildImages(lattices, model.field.walls, k_maxImagesPerWing, model.imagesExact);
+    std::ranges::move(images, std::back_inserter(lattices));
+    solveLattices(lattices, model.wings.size(), [&model](Vec3 p) { return model.field.velocity(p); });
+    model.field.wings = std::move(lattices);
+    model.wingLoads = wingLoads(model.wings, model.field);
+    model.wakeDragArea = wakeDragArea(model.field);
+    model.wingLeakage = wingLeakage(model.field);
+}
+
+// Which sides of the wall the wing is on: the smallest and largest distance of its corners.
+std::pair<double, double> reach(const Wing& wing, const SymmetryPlane& wall) {
+    double low = std::numeric_limits<double>::infinity();
+    double high = -low;
+    for (const double eta : {-1.0, 0.0, 1.0}) {
+        for (const double x : {0.0, 1.0}) {
+            const double d = wall.distance(wing.surfacePoint(eta, x));
+            low = std::min(low, d);
+            high = std::max(high, d);
+        }
+    }
+    return {low, high};
+}
+
+// Notes about wing `i` (0-based) of the scene.
+void addWingWarnings(const Scene& scene, const FlowModel& model, std::size_t i, std::vector<std::string>& warnings) {
+    const Wing& wing = std::get<Wing>(scene.elements[i]);
+    if (model.freeStreamSpeed > 0.0) {
+        const double alpha = angleOfAttack(wing, model.field.freeStream);
+        if (std::abs(alpha) > 0.5 * std::numbers::pi) {
+            warnings.push_back(std::format("Wing #{} meets the stream with its trailing edge: its wake runs back over it. Turn its "
+                                           "heading round.", i + 1));
+        } else if (std::abs(alpha) > k_stallAngle) {
+            warnings.push_back(std::format("Wing #{} is at an angle of attack of {:.3g}°. A real wing would stall: the flow would "
+                                           "leave its surface, which potential flow cannot show.", i + 1, alpha * 180.0 / std::numbers::pi));
+        }
+    }
+    for (std::size_t j = 0; j < scene.elements.size(); ++j) {
+        const auto* wall = std::get_if<SymmetryPlane>(&scene.elements[j]);
+        if (wall == nullptr) continue;
+        const auto [low, high] = reach(wing, *wall);
+        const double tolerance = 1e-9 * wing.span;
+        if (high <= tolerance) {
+            warnings.push_back(std::format("Wing #{} is behind wall #{}, outside the flow. Only its image is in the fluid; turn the "
+                                           "wall's normal round to swap the sides.", i + 1, j + 1));
+        } else if (low < -tolerance) {
+            // One down the middle of a symmetric wing is fine: the wing is its own image.
+            const auto lattice = std::ranges::find(model.field.wings, i, &VortexLattice::element);
+            if (lattice == model.field.wings.end() || !same(*lattice, mirrored(*lattice, *wall))) {
+                warnings.push_back(std::format("Wing #{} goes through wall #{}. It crosses its own image there, so its loads mean "
+                                               "nothing.", i + 1, j + 1));
+            }
+        }
+    }
+    const Box3& box = scene.view.box;
+    const bool outside = std::ranges::any_of(std::array{-1.0, 0.0, 1.0}, [&](double eta) { return !box.contains(wing.surfacePoint(eta, 0.25)); });
+    if (outside) warnings.push_back(std::format("Wing #{} reaches out of the region shown (View → Region shown).", i + 1));
+}
+
+} // namespace
+
 FlowModel buildFlowModel(const Scene& scene) {
     FlowModel model;
     std::vector<SceneElement> centred; // the sources and doublets
     for (const SceneElement& element : scene.elements) {
         if (const auto* uniform = std::get_if<UniformFlow>(&element)) model.field.freeStream += uniform->velocity();
         else if (const auto* wall = std::get_if<SymmetryPlane>(&element)) model.field.walls.push_back(*wall);
+        else if (const auto* wing = std::get_if<Wing>(&element)) model.wings.push_back(*wing);
         else centred.push_back(element);
     }
     if (!model.field.walls.empty()) {
         model.field.freeStream = alongWalls(model.field.freeStream, model.field.walls);
-        model.images = buildImages(centred, model.field.walls, model.imagesExact);
+        model.images = buildImages(centred, model.field.walls, k_maxImagesPerElement, model.imagesExact);
     }
     for (const std::vector<SceneElement>* list : {&centred, &model.images}) {
         for (const SceneElement& element : *list) {
@@ -106,6 +185,7 @@ FlowModel buildFlowModel(const Scene& scene) {
         }
     }
     model.freeStreamSpeed = length(model.field.freeStream);
+    if (!model.wings.empty()) addWings(scene, model);
     return model;
 }
 
@@ -116,6 +196,7 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
     for (std::size_t i = 0; i < elements.size(); ++i) {
         if (const auto* uniform = std::get_if<UniformFlow>(&elements[i])) stream += uniform->velocity();
         const ElementKind kind = kindOf(elements[i]);
+        if (kind == ElementKind::Wing) addWingWarnings(scene, model, i, warnings);
         if (kind != ElementKind::Source && kind != ElementKind::Doublet) continue;
         const Vec3 p = *anchorPoint(elements[i]);
         for (std::size_t j = 0; j < elements.size(); ++j) {
@@ -128,7 +209,8 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
                     warnings.push_back(std::format("Element #{} is behind wall #{}, outside the flow. Only its image is in "
                                                    "the fluid; turn the wall's normal round to swap the sides.", i + 1, j + 1));
                 }
-            } else if (j > i && kindOf(elements[j]) != ElementKind::Uniform && close(p, *anchorPoint(elements[j]))) {
+            } else if (j > i && (kindOf(elements[j]) == ElementKind::Source || kindOf(elements[j]) == ElementKind::Doublet) &&
+                       close(p, *anchorPoint(elements[j]))) {
                 warnings.push_back(std::format("Elements #{} and #{} are at the same point: their singularities coincide.",
                                                i + 1, j + 1));
             }

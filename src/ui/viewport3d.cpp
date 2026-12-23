@@ -135,12 +135,13 @@ ImU32 elementColor(const SceneElement& element) {
     case ElementKind::Source: return std::get<PointSource>(element).strength < 0.0 ? k_sinkColor : k_sourceColor;
     case ElementKind::Doublet: return k_doubletColor;
     case ElementKind::Wall: return k_wallColor;
+    case ElementKind::Wing: return k_sheetColor;
     case ElementKind::Uniform: break;
     }
     return k_uniformColor;
 }
 
-// The marker of a source, doublet or wall at `at`; `arrow` is the world length of a direction arrow.
+// The marker of a source, doublet, wall or wing at `at`; `arrow` is the world length of a direction arrow.
 void drawMarker(ImDrawList* dl, const SceneElement& element, ImVec2 at, const Projector& onScreen, double arrow, float alpha) {
     const float s = uiScale();
     const ImU32 colour = fadeColor(elementColor(element), alpha);
@@ -154,6 +155,10 @@ void drawMarker(ImDrawList* dl, const SceneElement& element, ImVec2 at, const Pr
         if (const auto tip = onScreen(doublet->position + doublet->axis.unit() * arrow)) drawArrow(dl, at, *tip, colour);
         dl->AddCircleFilled(at, 7.0f * s, dark);
         dl->AddCircle(at, 5.5f * s, colour, 0, 2.2f * s);
+    } else if (std::holds_alternative<Wing>(element)) {
+        const std::array<ImVec2, 4> diamond = {at + ImVec2(0.0f, -6.5f * s), at + ImVec2(6.5f * s, 0.0f), at + ImVec2(0.0f, 6.5f * s), at + ImVec2(-6.5f * s, 0.0f)};
+        dl->AddConvexPolyFilled(diamond.data(), 4, dark);
+        dl->AddPolyline(diamond.data(), 4, colour, ImDrawFlags_Closed, 1.8f * s);
     } else if (const auto* wall = std::get_if<SymmetryPlane>(&element)) {
         if (const auto tip = onScreen(wall->point + wall->normal.unit() * arrow)) drawArrow(dl, at, *tip, colour);
         dl->AddRectFilled(at - ImVec2(4.5f * s, 4.5f * s), at + ImVec2(4.5f * s, 4.5f * s), dark);
@@ -336,6 +341,11 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
         const double top = content.speedScale;
         corner.x -= drawColorScale(dl, corner, "|V|", 0.0, top, [top](double v) { return speedColor(v / top); }) + 8.0f * s;
     }
+    if (content.loadingScale > 0.0) {
+        const double top = content.loadingScale;
+        const double bottom = content.negativeLoading ? -top : 0.0;
+        corner.x -= drawColorScale(dl, corner, "ΔCp", bottom, top, [top](double v) { return loadingColor(v, top); }) + 8.0f * s;
+    }
     if (content.lowestCp) {
         const double lowest = *content.lowestCp;
         drawColorScale(dl, corner, "Cp", lowest, 1.0, [lowest](double cp) { return pressureColor(cp, lowest); });
@@ -344,7 +354,7 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
         const float middle = pos.y + 0.5f * size.y;
         drawCentredText(dl, ImVec2(pos.x + 0.5f * size.x, middle), IM_COL32(225, 228, 236, 255), "An empty scene.");
         drawCentredText(dl, ImVec2(pos.x + 0.5f * size.x, middle + 1.5f * ImGui::GetFontSize()), k_labelColor,
-                        "Add a uniform flow and a doublet with the toolbar on the left, or pick a scene from the Examples menu.");
+                        "Add a uniform flow and a doublet or a wing with the toolbar on the left, or pick a scene from the Examples menu.");
     }
     if (content.controls) drawViewButtons(pos, scene, aspect);
     ImGui::End();

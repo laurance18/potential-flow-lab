@@ -1,6 +1,9 @@
 #include "core3d/mesh.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace pfl::flow3d {
@@ -10,6 +13,7 @@ constexpr int k_tubeSides = 6;
 constexpr int k_coneSides = 12;
 constexpr double k_bendCosine = 0.9994; // a tube gets a new ring where it has turned by 2 degrees ...
 constexpr double k_longestPiece = 8.0;  // ... or after this many radii, so its colour can change
+constexpr double k_faintestVortex = 0.05; // of a wake that is drawn, by its radius against the strongest
 constexpr Color k_capColor = rgba(92, 98, 112);
 
 std::uint32_t addVertex(Mesh& mesh, Vec3 p, Vec3 n, Color color) {
@@ -176,6 +180,69 @@ void addBody(Mesh& mesh, const BodySurface& body, const FlowField& field, const 
     for (std::size_t line = 0; line < body.lines; ++line) {
         if (!visible({body.rear, point(end, line), point(end, line + 1)})) continue;
         addTriangle(mesh, middle, rim + static_cast<std::uint32_t>(line), rim + static_cast<std::uint32_t>((line + 1) % body.lines));
+    }
+}
+
+void addWing(Mesh& mesh, const VortexLattice& lattice, std::span<const double> deltaCp, const FlowField& field,
+             const std::function<Color(double)>& color) {
+    // Smooth normals: the sum of those of the panels round each corner.
+    std::vector<Vec3> normals(lattice.corners.size());
+    const auto corners = [&](std::size_t i, std::size_t j) {
+        return std::array{lattice.node(i, j), lattice.node(i, j + 1), lattice.node(i + 1, j + 1), lattice.node(i + 1, j)};
+    };
+    for (std::size_t i = 0; i < lattice.rows; ++i) {
+        for (std::size_t j = 0; j < lattice.columns; ++j) {
+            for (const std::size_t k : corners(i, j)) normals[k] += lattice.normals[lattice.panel(i, j)];
+        }
+    }
+    for (std::size_t i = 0; i < lattice.rows; ++i) {
+        for (std::size_t j = 0; j < lattice.columns; ++j) {
+            const std::size_t panel = lattice.panel(i, j);
+            if (!field.inDomain(lattice.controlPoints[panel])) continue;
+            const Color c = color(deltaCp.empty() ? 0.0 : deltaCp[panel]);
+            const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+            for (const std::size_t k : corners(i, j)) addVertex(mesh, lattice.corners[k], normalized(normals[k]), c);
+            addTriangle(mesh, base, base + 1, base + 2);
+            addTriangle(mesh, base, base + 2, base + 3);
+        }
+    }
+}
+
+void addWingLines(std::vector<LineVertex>& lines, const VortexLattice& lattice, const FlowField& field, Color edge, Color grid,
+                  double offset) {
+    const auto add = [&](std::size_t from, std::size_t to, std::size_t panel, bool outer) {
+        const Color c = outer ? edge : grid;
+        if (c >> 24 == 0 || !field.inDomain(lattice.controlPoints[panel])) return;
+        const Vec3 off = lattice.normals[panel] * offset;
+        addLine(lines, lattice.corners[from] + off, lattice.corners[to] + off, c);
+        addLine(lines, lattice.corners[from] - off, lattice.corners[to] - off, c);
+    };
+    for (std::size_t i = 0; i <= lattice.rows; ++i) {
+        for (std::size_t j = 0; j < lattice.columns; ++j) {
+            add(lattice.node(i, j), lattice.node(i, j + 1), lattice.panel(std::min(i, lattice.rows - 1), j), i == 0 || i == lattice.rows);
+        }
+    }
+    for (std::size_t i = 0; i < lattice.rows; ++i) {
+        for (std::size_t j = 0; j <= lattice.columns; ++j) {
+            add(lattice.node(i, j), lattice.node(i + 1, j), lattice.panel(i, std::min(j, lattice.columns - 1)), j == 0 || j == lattice.columns);
+        }
+    }
+}
+
+void addWake(Mesh& mesh, const VortexLattice& lattice, const FlowField& field, const Box3& box, double radius, Color color) {
+    const std::vector<double>& strengths = lattice.trailing.strength;
+    double strongest = 0.0;
+    for (const double s : strengths) strongest = std::max(strongest, std::abs(s));
+    if (!(strongest > 0.0)) return;
+    for (std::size_t e = 0; e < strengths.size(); ++e) {
+        const Vec3 start = lattice.nodes[lattice.node(lattice.rows, e)];
+        double t0 = 0.0;
+        double t1 = std::numeric_limits<double>::infinity();
+        if (!clipLine(start, lattice.wake, box, t0, t1) || !field.inDomain(start)) continue;
+        const double share = std::sqrt(std::abs(strengths[e]) / strongest);
+        if (share < k_faintestVortex) continue;
+        const Streamline line{.points = {start + lattice.wake * t0, start + lattice.wake * t1}, .speeds = {0.0, 0.0}};
+        addTube(mesh, line, share * radius, [color](double) { return color; });
     }
 }
 

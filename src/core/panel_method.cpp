@@ -1,6 +1,7 @@
 #include "core/panel_method.hpp"
 
 #include "core/flow_field.hpp"
+#include "core/linear_solve.hpp"
 #include "core/panel_geometry.hpp"
 
 #include <algorithm>
@@ -42,40 +43,6 @@ Vec2 polygonCentroid(const std::vector<Vec2>& v) {
         sum += (a + b) * c;
     }
     return twice != 0.0 ? origin + sum / (3.0 * twice) : origin;
-}
-
-// Solves the dense system a x = b (row-major n x n) for `m` right-hand sides at once (b row-major
-// n x m) by Gaussian elimination with partial pivoting. Returns x, n x m.
-std::vector<double> solveDense(std::vector<double> a, std::vector<double> b, std::size_t m) {
-    const std::size_t n = m > 0 ? b.size() / m : 0;
-    for (std::size_t col = 0; col < n; ++col) {
-        std::size_t pivot = col;
-        for (std::size_t row = col + 1; row < n; ++row) {
-            if (std::abs(a[row * n + col]) > std::abs(a[pivot * n + col])) pivot = row;
-        }
-        if (pivot != col) {
-            for (std::size_t k = 0; k < n; ++k) std::swap(a[col * n + k], a[pivot * n + k]);
-            for (std::size_t r = 0; r < m; ++r) std::swap(b[col * m + r], b[pivot * m + r]);
-        }
-        const double diagonal = a[col * n + col];
-        if (diagonal == 0.0) continue; // singular (overlapping bodies): leave that unknown at 0
-        for (std::size_t row = col + 1; row < n; ++row) {
-            const double f = a[row * n + col] / diagonal;
-            if (f == 0.0) continue;
-            for (std::size_t k = col; k < n; ++k) a[row * n + k] -= f * a[col * n + k];
-            for (std::size_t r = 0; r < m; ++r) b[row * m + r] -= f * b[col * m + r];
-        }
-    }
-    std::vector<double> x(n * m, 0.0);
-    for (std::size_t i = n; i-- > 0;) {
-        const double diagonal = a[i * n + i];
-        for (std::size_t r = 0; r < m; ++r) {
-            double sum = b[i * m + r];
-            for (std::size_t k = i + 1; k < n; ++k) sum -= a[i * n + k] * x[k * m + r];
-            x[i * m + r] = diagonal != 0.0 ? sum / diagonal : 0.0;
-        }
-    }
-    return x;
 }
 
 bool crossesProperly(Vec2 a, Vec2 b, Vec2 c, Vec2 d) {
