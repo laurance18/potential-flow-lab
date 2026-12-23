@@ -12,7 +12,7 @@ parallel, with the same results as on one core, and panel bodies are summed by g
 series near them.
 
 The program opens on a start screen with a choice between the two modes; each can also open the
-other in a second window. The 2D mode is the full program and the 3D mode is a first version.
+other in a second window.
 
 ### 3D mode
 
@@ -30,7 +30,13 @@ other in a second window. The 2D mode is the full program and the 3D mode is a f
 - Body surfaces (sphere, Rankine half-body and ovoid, a sphere near the ground, ...) traced from
   their stagnation points and coloured by Cp, with the highest speed and lowest Cp of each; a
   sphere is shown beside its exact values, 1.5 V∞ and −1.25.
-- Example scenes, JSON scene files of its own, and PNG images, also from the command line.
+- **Parameter sweeps**: play any parameter in the view, or plot the lift curve, drag polar, moment, span efficiency
+  or lowest Cp against it.
+- Exports, also from the command line: PNG images, CSV data (field, slice, streamlines, surfaces, wing loads,
+  sweeps) and MP4 or GIF recordings, which can play a sweep and turn the view once round.
+- **Verify** (F5): 31 checks against exact results: Biot–Savart, the sphere and Rankine bodies, wall images,
+  thin-airfoil theory, elliptical wings, ...
+- Example scenes and JSON scene files of its own.
 
 ### 2D mode
 

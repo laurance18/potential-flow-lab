@@ -53,7 +53,10 @@ struct MenuActions {
     bool record = false;
     bool stopRecording = false;
     bool togglePerformance = false;
+    bool verify = false; // open the physics checks
     bool helpGuide = false;
+    bool helpConventions = false;
+    bool helpShortcuts = false;
     bool helpAbout = false;
     bool reloadShaders = false;
     std::optional<std::size_t> example; // index into examples3d()

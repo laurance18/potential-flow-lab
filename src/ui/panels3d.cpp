@@ -437,6 +437,7 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, route)) actions.save = true;
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, route)) actions.saveAs = true;
     if (ImGui::Shortcut(ImGuiKey_F1, route)) actions.helpGuide = true;
+    if (ImGui::Shortcut(ImGuiKey_F5, route)) actions.verify = true;
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F, route)) actions.togglePerformance = true;
     if (state.canReloadShaders && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, route)) actions.reloadShaders = true;
     // Not while a dialog or menu is open; a text field being edited takes Ctrl+Z for itself.
@@ -497,8 +498,16 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
         ImGui::EndMenu();
     }
     drawViewMenu(scene, state, actions);
+    if (ImGui::BeginMenu("Verify")) {
+        if (ImGui::MenuItem("Physics checks...", "F5")) actions.verify = true;
+        ImGui::SetItemTooltip("Test the program against potential-flow theory, in front of you.");
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu("Help")) {
         if (ImGui::MenuItem("User guide", "F1")) actions.helpGuide = true;
+        if (ImGui::MenuItem("Sign conventions...")) actions.helpConventions = true;
+        if (ImGui::MenuItem("Keyboard shortcuts...")) actions.helpShortcuts = true;
+        ImGui::Separator();
         if (ImGui::MenuItem("About Potential Flow Lab...")) actions.helpAbout = true;
         ImGui::EndMenu();
     }

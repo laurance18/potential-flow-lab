@@ -13,7 +13,8 @@ add_library(pfl_core3d STATIC
     streamlines.hpp streamlines.cpp
     particles.hpp particles.cpp
     dye.hpp dye.cpp
-    mesh.hpp mesh.cpp)
+    mesh.hpp mesh.cpp
+    verification.hpp verification.cpp)
 target_include_directories(pfl_core3d PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(pfl_core3d PUBLIC pfl_core)
 pfl_set_warnings(pfl_core3d)

@@ -640,7 +640,7 @@ inside it.
 **View → Parameter sweep...** takes one parameter of one element from one value to another, for example the
 incidence of a wing from −4° to 12°.
 
-- **Play** moves it in the view, once or back and forth, and the flow follows. Stopping leaves it where it is.
+- **Play** moves it in the view, back and forth or over again, and the flow follows. Stopping leaves it where it is.
 - **Calculate** works out the flow at each of **Steps** values, without changing the scene, and plots the result: the lift
   C_L, the induced drag C_Di, the drag polar (C_Di against C_L), the pitching moment, the side force or the span
   efficiency of every wing, or the highest speed, lowest Cp and length of every body.
@@ -666,12 +666,17 @@ mode. It can play the parameter sweep once over the video, and **Turn the view o
 about the vertical axis; a GIF of that loops without a jump. **View → Performance stats** (Ctrl+Shift+F) shows
 the frame rate and the load of the graphics card.
 
-The 3D mode does not yet have thick wings or panel bodies, or the physics checks window.
+### Physics checks and help
+
+**Verify → Physics checks...** (F5) runs 31 checks of the 3D mode against exact results; see *Verifying the
+physics*. **Help → Sign conventions...** and **Keyboard shortcuts...** list those of the 3D mode.
+
+The 3D mode does not yet have thick wings or panel bodies.
 
 ## Verifying the physics
 
 **Verify → Physics checks...** (F5) tests the program against potential-flow theory, in front of
-you. Each of the 61 checks runs the program's own code and compares the result with the exact one,
+you. In the 2D mode, each of the 61 checks runs the program's own code and compares the result with the exact one,
 written out separately, mostly in polar form, without using the program's equations. The checks are
 in ten groups:
 
@@ -699,6 +704,20 @@ Click a check to open it. You see what theory says, how the program was tested, 
 numbers next to the exact ones, the error and the tolerance. **Show in plot** loads that flow into
 the plot, so you can look at it and change it. **Copy report** copies every result as plain text,
 for example for a lab report. The same checks run in the unit tests (`tests/test_verification.cpp`).
+
+The 3D mode has 31 checks of its own, in the same window:
+
+| Group | What is checked |
+|---|---|
+| Elementary flows | Uniform flow, source, doublet and straight vortex on a grid across the region; the flow through closed surfaces; a vortex ring on its axis and against the Biot–Savart integral; V = ∇φ, div V = 0 and curl V = 0 for a scene with every kind of element |
+| Sphere and other bodies | The flow round a sphere, its stagnation points, its traced surface with Cp = 1 − (9/4) sin² θ, no force on it (d'Alembert), Stokes's stream function along streamlines, and the Rankine half-body and ovoid |
+| Vortices and dye in a stream | The pitch of the corkscrews round a vortex, the stagnation points of a vortex ring in a stream, and dye against the stream function |
+| Walls | A source and a vortex above the ground, a source between two walls, and no flow through a slanted wall |
+| Wings | No flow through the panels, the circulation round four sections, thin-airfoil theory for a very long wing, the lift slope of short rectangular wings against lifting-surface theory, the least drag C_L²/(π AR) of an elliptical wing, and the drag on the panels against the drag in the wake |
+| Symmetry, saving | A turned scene gives the turned flow; a saved scene comes back complete |
+
+Wings are calculated with a finite number of panels, so their checks agree to about 0.1%, not to rounding.
+**Show in the view** loads the flow of a check (`tests/test_verification3d.cpp` runs them in the unit tests).
 
 ## Help menu
 

@@ -24,7 +24,8 @@ struct AboutInfo {
 
 class HelpWindow {
 public:
-    HelpWindow();
+    // `mode3d`: the sign conventions and shortcuts of the 3D mode.
+    explicit HelpWindow(bool mode3d = false);
     ~HelpWindow(); // defined where Chapter is complete
     HelpWindow(const HelpWindow&) = delete;
     HelpWindow& operator=(const HelpWindow&) = delete;
@@ -53,9 +54,11 @@ private:
     void drawChapter(const Chapter& chapter);
     void drawBlock(const Block& block);
     void drawConventions();
+    void drawConventions3d();
     void drawShortcuts();
     void drawAbout();
 
+    bool m_mode3d;
     std::vector<Chapter> m_chapters;
     std::string m_guideTitle;
     std::size_t m_chapter = 0;

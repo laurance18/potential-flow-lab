@@ -16,6 +16,7 @@ add_library(pfl_core STATIC
     surface_pressure.hpp surface_pressure.cpp
     parameters.hpp parameters.cpp
     sweep.hpp sweep.cpp
+    verification_result.hpp
     verification.hpp verification.cpp
     particles.hpp particles.cpp
     dye.hpp dye.cpp)

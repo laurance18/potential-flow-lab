@@ -17,6 +17,7 @@
 #include "io/examples.hpp"
 #include "io/scene3d_io.hpp"
 #include "io/scene_io.hpp"
+#include "io/verification_checks.hpp"
 #include "render/gl.hpp"
 #include "render/particle_renderer.hpp"
 #include "render/shader_sources.hpp"
@@ -240,8 +241,8 @@ private:
     ParameterPanel m_parameterPanel;
     bool m_showParameters = false;
     RecordDialog m_recordDialog;
-    VerificationWindow m_verification;
-    std::optional<VerificationShow> m_pendingShow; // for DiscardingAction::Verification
+    VerificationWindow m_verification{allVerificationChecks(), "Show in plot"};
+    std::size_t m_pendingCheck = 0; // for DiscardingAction::Verification
     HelpWindow m_help;
     std::string m_notice;
     double m_noticeUntil = 0.0; // glfwGetTime() when the notice goes away
@@ -504,8 +505,8 @@ void App::frame(double dt) {
     const ImVec2 fbPerPoint = ImGui::GetIO().DisplayFramebufferScale;
     const ImVec2 recordedPixels(m_plotWindowSize.x * fbPerPoint.x, m_plotWindowSize.y * fbPerPoint.y);
     if (const std::optional<RecordSettings> settings = m_recordDialog.draw(recordedPixels)) requestRecording(*settings);
-    if (std::optional<VerificationShow> show = m_verification.draw()) {
-        m_pendingShow = std::move(show);
+    if (const std::optional<std::size_t> show = m_verification.draw()) {
+        m_pendingCheck = *show;
         request(DiscardingAction::Verification);
     }
     m_help.draw();
@@ -610,8 +611,7 @@ void App::perform(DiscardingAction action) {
     case DiscardingAction::Open: openScene(); break;
     case DiscardingAction::Example: openExample(exampleScenes()[m_pendingExample]); break;
     case DiscardingAction::Verification:
-        if (m_pendingShow) setScene(std::move(m_pendingShow->scene), {}, nullptr, "Verification: " + m_pendingShow->title);
-        m_pendingShow.reset();
+        setScene(allVerificationChecks()[m_pendingCheck].scene(), {}, nullptr, std::string("Verification: ") + allVerificationChecks()[m_pendingCheck].title);
         break;
     case DiscardingAction::StartScreen: m_next.next = AppMode::StartScreen; break;
     case DiscardingAction::Quit:

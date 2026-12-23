@@ -14,6 +14,7 @@
 #include "io/data_export.hpp"
 #include "io/data_export3d.hpp"
 #include "io/scene3d_io.hpp"
+#include "io/verification_checks3d.hpp"
 #include "render/scene3d_renderer.hpp"
 #include "render/shader_sources.hpp"
 #include "ui/main_menu.hpp"
@@ -23,6 +24,7 @@
 #include "ui/record_dialog.hpp"
 #include "ui/sweep_window3d.hpp"
 #include "ui/toolbar.hpp"
+#include "ui/verification_window.hpp"
 #include "ui/viewport3d.hpp"
 
 #include <GLFW/glfw3.h>
@@ -90,7 +92,7 @@ constexpr double k_noticeSeconds = 6.0;
 Color dimmed(Color color) { return ((color >> 1) & 0x007f7f7fu) | (color & 0xff000000u); }
 
 // Actions that throw away the current scene, so they may need confirmation first.
-enum class DiscardingAction { None, New, Open, Example, StartScreen, Quit };
+enum class DiscardingAction { None, New, Open, Example, Verification, StartScreen, Quit };
 
 // What undo and redo bring back.
 struct Snapshot {
@@ -204,7 +206,9 @@ private:
     ImVec2 m_viewSize{0.0f, 0.0f};
     ImVec2 m_viewPos{0.0f, 0.0f};
     bool m_fitCamera = false; // show the whole region once the size of the view is known
-    HelpWindow m_help;
+    HelpWindow m_help{true};
+    VerificationWindow m_verification{allVerificationChecks(), "Show in the view"};
+    std::size_t m_pendingCheck = 0; // for DiscardingAction::Verification
     SweepWindow m_sweep;
     RecordDialog m_recordDialog{true};
     std::optional<Recording> m_recording; // of the 3D view
@@ -359,6 +363,10 @@ void App3D::frame(double dt) {
     if (const std::optional<RecordSettings> settings = m_recordDialog.draw(recordedPixels)) requestRecording(*settings);
     // The sweep window floats over the view, so a video goes on without it.
     if (!m_recording && m_sweep.draw(m_scene, m_selected)) exportCsv("_sweep.csv", [this] { return sweepCsv(m_sweep.samples()); });
+    if (const std::optional<std::size_t> show = m_verification.draw()) {
+        m_pendingCheck = *show;
+        request(DiscardingAction::Verification);
+    }
     m_help.draw();
     if (m_confirmDiscard) {
         openDiscardChangesDialog();
@@ -422,7 +430,10 @@ void App3D::handleMenu(const MenuActions& actions) {
     if (actions.record) m_recordDialog.open(m_sweep.description(m_scene));
     if (actions.stopRecording) finishRecording();
     if (actions.togglePerformance) m_showPerformance = !m_showPerformance;
+    if (actions.verify) m_verification.open();
     if (actions.helpGuide) m_help.openGuide("3D flows");
+    if (actions.helpConventions) m_help.openConventions();
+    if (actions.helpShortcuts) m_help.openShortcuts();
     if (actions.helpAbout) m_help.openAbout();
     if (actions.reloadShaders) {
         std::string error;
@@ -445,6 +456,10 @@ void App3D::perform(DiscardingAction action) {
     case DiscardingAction::New: setScene(Scene{}, {}); break;
     case DiscardingAction::Open: openScene(); break;
     case DiscardingAction::Example: openExample(examples3d()[m_pendingExample]); break;
+    case DiscardingAction::Verification:
+        setScene(allVerificationChecks()[m_pendingCheck].scene(), {});
+        m_fitCamera = true;
+        break;
     case DiscardingAction::StartScreen: m_next.next = AppMode::StartScreen; break;
     case DiscardingAction::Quit:
         m_quitConfirmed = true;
