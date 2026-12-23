@@ -23,7 +23,16 @@ constexpr std::size_t k_maxPoints = 32; // more than this is a curve or surface 
 
 template <typename Element>
 bool singularAt(const Element& e, Vec3 p) {
-    return lengthSquared(p - e.position) < k_singularRadius * k_singularRadius;
+    return flow3d::singularDistance(e, p) < k_singularRadius;
+}
+
+// Calls `visit` with every element that is singular somewhere.
+template <typename Visit>
+void forEachSingular(const FlowField& field, Visit&& visit) {
+    for (const PointSource& e : field.sources) visit(e);
+    for (const PointDoublet& e : field.doublets) visit(e);
+    for (const VortexLine& e : field.lines) visit(e);
+    for (const VortexRing& e : field.rings) visit(e);
 }
 
 // True on a wing or closer to it than its panels are long.
@@ -54,36 +63,27 @@ std::optional<Vec3> newton(const FlowField& field, Vec3 p, const Box3& box, doub
 
 Vec3 FlowField::velocity(Vec3 p) const {
     Vec3 v = freeStream;
-    for (const PointSource& e : sources) {
+    forEachSingular(*this, [&](const auto& e) {
         if (!singularAt(e, p)) v += flow3d::velocity(e, p);
-    }
-    for (const PointDoublet& e : doublets) {
-        if (!singularAt(e, p)) v += flow3d::velocity(e, p);
-    }
+    });
     for (const VortexLattice& e : wings) v += e.velocity(p);
     return v;
 }
 
 double FlowField::potential(Vec3 p) const {
     double phi = dot(freeStream, p);
-    for (const PointSource& e : sources) {
+    forEachSingular(*this, [&](const auto& e) {
         if (!singularAt(e, p)) phi += flow3d::potential(e, p);
-    }
-    for (const PointDoublet& e : doublets) {
-        if (!singularAt(e, p)) phi += flow3d::potential(e, p);
-    }
+    });
     for (const VortexLattice& e : wings) phi += e.potential(p);
     return phi;
 }
 
 Gradient FlowField::velocityGradient(Vec3 p) const {
     Gradient g;
-    for (const PointSource& e : sources) {
+    forEachSingular(*this, [&](const auto& e) {
         if (!singularAt(e, p)) g += flow3d::velocityGradient(e, p);
-    }
-    for (const PointDoublet& e : doublets) {
-        if (!singularAt(e, p)) g += flow3d::velocityGradient(e, p);
-    }
+    });
     for (const VortexLattice& e : wings) g += e.velocityGradient(p);
     return g;
 }
@@ -94,9 +94,8 @@ bool FlowField::inDomain(Vec3 p, double tolerance) const {
 
 double FlowField::singularDistance(Vec3 p) const {
     double nearest = std::numeric_limits<double>::infinity();
-    for (const PointSource& e : sources) nearest = std::min(nearest, lengthSquared(p - e.position));
-    for (const PointDoublet& e : doublets) nearest = std::min(nearest, lengthSquared(p - e.position));
-    return std::sqrt(nearest);
+    forEachSingular(*this, [&](const auto& e) { nearest = std::min(nearest, flow3d::singularDistance(e, p)); });
+    return nearest;
 }
 
 double FlowField::wingStep(Vec3 p) const {
@@ -126,7 +125,7 @@ double typicalSpeed(const FlowField& field, const Box3& box, int gridSize) {
 }
 
 std::vector<StagnationPoint> findStagnationPoints(const FlowField& field, const Box3& box, double referenceSpeed) {
-    if (!(referenceSpeed > 0.0) || (field.sources.empty() && field.doublets.empty())) return {};
+    if (!(referenceSpeed > 0.0) || !field.singular()) return {};
 
     std::vector<Vec3> starts;
     // Where one element alone would stop the free stream. These find bodies much smaller than the grid.
@@ -140,6 +139,11 @@ std::vector<StagnationPoint> findStagnationPoints(const FlowField& field, const 
             add(e.position, std::sqrt(std::abs(e.strength) / (4.0 * std::numbers::pi * stream)));
         }
         for (const PointDoublet& e : field.doublets) add(e.position, sphereRadius(std::abs(e.strength), stream));
+        for (const VortexRing& e : field.rings) {
+            // On its axis the flow is Gamma R^2 / (2 (R^2 + z^2)^(3/2)).
+            const double z2 = std::pow(0.5 * std::abs(e.circulation) * e.radius * e.radius / stream, 2.0 / 3.0) - e.radius * e.radius;
+            if (z2 > 0.0) add(e.position, std::sqrt(z2));
+        }
     }
     const Vec3 size = box.size();
     const double spacing = std::max({size.x, size.y, size.z}) / (field.wings.empty() ? k_newtonGrid : k_newtonGridWings);

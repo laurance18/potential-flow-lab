@@ -164,6 +164,28 @@ bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed)
         }
         return changed;
     }
+    if (auto* line = std::get_if<VortexLine>(&element)) {
+        bool changed = dragNumber("Circulation Γ", line->circulation, 0.05, "Right-handed: with the thumb along the axis, Γ > 0 turns the way the fingers curl");
+        changed |= dragPoint(line->position, moveSpeed, "point on the line");
+        changed |= dragDirection(line->axis, "axis");
+        note("An endless straight vortex: V_θ = Γ / 2πr. Across a stream it feels the force ρV∞Γ per unit of length "
+             "(Kutta-Joukowski); along one, the flow winds round it.");
+        return changed;
+    }
+    if (auto* ring = std::get_if<VortexRing>(&element)) {
+        bool changed = dragNumber("Circulation Γ", ring->circulation, 0.05, "Γ > 0: the flow through the hole runs along the axis");
+        changed |= dragNumber("Radius R", ring->radius, 0.01, "Radius of the ring", 1e-3, 1e3);
+        changed |= dragPoint(ring->position, moveSpeed, "centre");
+        changed |= dragDirection(ring->axis, "axis");
+        const double inside = 0.5 * std::abs(ring->circulation) / ring->radius;
+        std::string text = std::format("The flow at its centre is |Γ|/2R = {:.4g}.", inside);
+        if (stream > 0.0 && dot(ring->axis.unit(), model.field.freeStream) * ring->circulation < -(1.0 - 1e-9) * stream * std::abs(ring->circulation)) {
+            text += inside > stream ? " That is faster than the stream it blows against, so the ring holds on to a body of fluid."
+                                    : " That is slower than the stream it blows against, which goes through the hole.";
+        }
+        note(text);
+        return changed;
+    }
     if (auto* wing = std::get_if<Wing>(&element)) return drawWingFields(*wing, model, moveSpeed);
     auto& wall = std::get<SymmetryPlane>(element);
     bool changed = dragPoint(wall.point, moveSpeed, "point on the wall");
@@ -173,7 +195,7 @@ bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed)
         changed = true;
     }
     ImGui::SetItemTooltip("Turn the normal round: the fluid moves to the other side of the wall.");
-    note("The fluid is on the side the normal points to. Sources, doublets and wings are mirrored behind the wall, and the "
+    note("The fluid is on the side the normal points to. The other elements are mirrored behind the wall, and the "
          "uniform flow keeps only its part along it.");
     return changed;
 }
@@ -186,7 +208,8 @@ void drawBodies(std::span<const BodySurface> bodies, const FlowModel& model) {
         return;
     }
     // A lone doublet along the stream is a sphere, with an exact answer to compare with.
-    const bool sphere = bodies.size() == 1 && bodies[0].closed && model.field.sources.empty() && model.field.doublets.size() == 1 &&
+    const bool sphere = bodies.size() == 1 && bodies[0].closed && model.field.sources.empty() && model.field.lines.empty() &&
+                        model.field.rings.empty() && model.field.wings.empty() && model.field.doublets.size() == 1 &&
                         dot(model.field.doublets[0].axis.unit(), normalized(model.field.freeStream)) > 1.0 - 1e-9;
     if (!ImGui::BeginTable("##bodies", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) return;
     ImGui::TableSetupColumn("Body");
@@ -243,7 +266,7 @@ void drawWings(const FlowModel& model) {
         }
         ImGui::EndTable();
     }
-    const bool alone = wings.size() == 1 && model.field.wings.size() == 1 && model.field.sources.empty() && model.field.doublets.empty();
+    const bool alone = wings.size() == 1 && model.field.wings.size() == 1 && !model.field.singular();
     if (alone && wings[0].inducedDrag > 0.0) {
         note(std::format("Span efficiency e = C_L² / (π AR C_Di) = {:.4f}; 1 is the best a flat wing can do, with an elliptical lift "
                          "distribution.", wings[0].spanEfficiency()));
@@ -252,7 +275,7 @@ void drawWings(const FlowModel& model) {
         for (const WingLoads& w : wings) sum += w.inducedDrag * w.shape.area();
         std::string text = std::format("Induced drag of all of them, D / ½ρV∞² = {:.5f}", sum);
         // Bodies pull on the wings too, and that is not in the wake.
-        if (model.field.sources.empty() && model.field.doublets.empty()) text += std::format("; from their wakes alone {:.5f}", model.wakeDragArea);
+        if (!model.field.singular()) text += std::format("; from their wakes alone {:.5f}", model.wakeDragArea);
         note(text + ".");
     }
 
@@ -351,7 +374,7 @@ void drawViewMenu(Scene& scene, const MenuState& state, MenuActions& actions) {
         changed = true;
     }
     ImGui::SetItemTooltip("Where the streamlines of a uniform flow start. One row makes a single sheet, which is\n"
-                          "easier to read. Flows without a uniform flow start at their sources and doublets.");
+                          "easier to read. Flows without a uniform flow start at their sources, doublets and vortices.");
     ImGui::BeginDisabled(view.seeds == SeedPattern::Grid);
     changed |= dragNumber("Row offset", view.sheetOffset, 0.02, "Moves the row away from the middle of the region");
     ImGui::EndDisabled();
@@ -466,6 +489,16 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
     return actions;
 }
 
+// A ring seen at an angle, with the flow through it.
+void drawRingIcon(ImDrawList* dl, ImVec2 c, float size) {
+    const float s = uiScale();
+    const float h = 0.5f * size;
+    dl->AddEllipse(c, ImVec2(0.3f * h, 0.78f * h), k_vortexColor, 0.0f, 0, 2.6f * s);
+    const ImVec2 tip = c + ImVec2(0.95f * h, 0.0f);
+    dl->AddLine(c - ImVec2(0.85f * h, 0.0f), tip - ImVec2(0.2f * h, 0.0f), k_vortexColor, 1.6f * s);
+    drawArrowHead(dl, tip, ImVec2(1.0f, 0.0f), 0.32f * h, k_vortexColor);
+}
+
 std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size) {
     std::optional<ElementKind> chosen;
     const float s = uiScale();
@@ -481,7 +514,8 @@ std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size) {
         const pfl::ElementKind icon = kind == ElementKind::Uniform  ? pfl::ElementKind::Uniform
                                       : kind == ElementKind::Source  ? pfl::ElementKind::SourceSink
                                       : kind == ElementKind::Doublet ? pfl::ElementKind::Doublet
-                                                                     : pfl::ElementKind::Wall;
+                                      : kind == ElementKind::VortexLine ? pfl::ElementKind::Vortex
+                                                                        : pfl::ElementKind::Wall;
         ImGui::PushID(static_cast<int>(kind));
         if (ImGui::InvisibleButton("##add", ImVec2(button, button))) chosen = kind;
         const ImGuiCol background = ImGui::IsItemActive() ? ImGuiCol_ButtonActive : ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
@@ -489,6 +523,7 @@ std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size) {
         const ImVec2 max = ImGui::GetItemRectMax();
         dl->AddRectFilled(min, max, ImGui::GetColorU32(background), 6.0f * s);
         if (kind == ElementKind::Wing) drawWingIcon(dl, (min + max) * 0.5f, 0.78f * button);
+        else if (kind == ElementKind::VortexRing) drawRingIcon(dl, (min + max) * 0.5f, 0.78f * button);
         else drawToolIcon(dl, (min + max) * 0.5f, 0.78f * button, icon);
         ImGui::SetItemTooltip("Add: %s", kindName(kind));
         ImGui::PopID();
@@ -543,7 +578,7 @@ ElementsPanelResult drawElementsPanel(ImVec2 pos, ImVec2 size, Scene& scene, con
         }
         ImGui::PopID();
     }
-    const bool onlyWings = wings && model.field.sources.empty() && model.field.doublets.empty();
+    const bool onlyWings = wings && !model.field.singular();
     if (!scene.elements.empty() && !onlyWings) drawBodies(bodies, model);
     ImGui::EndChild();
     if (wings) {

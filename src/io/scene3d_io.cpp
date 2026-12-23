@@ -46,6 +46,13 @@ constexpr Example3D k_examples[] = {
      "Two doublets across the stream. The flow is fastest between them. Each one disturbs the other,\n"
      "so the bodies are only nearly spheres."},
     {"source_and_sink.json", "Source and sink", "A source Λ = 4π and an equal sink, without a stream."},
+    {"vortex_ring.json", "Vortex ring",
+     "A ring of radius 1 and Γ = 5 that blows against a stream V∞ = 1. At its centre the flow is Γ/2R = 2.5, faster\n"
+     "than the stream, so fluid goes round and round with the ring, as in a smoke ring. View → Body surfaces shows it."},
+    {"vortex_ring_ground.json", "Vortex ring over the ground",
+     "A ring blowing down on a wall, without a stream. The flow spreads out along the wall."},
+    {"swirling_flow.json", "Swirling flow",
+     "A vortex line Γ = 6 along a stream V∞ = 1. Each streamline is a corkscrew with a pitch of 4π²r²V∞/Γ."},
     {"wing_rectangular.json", "Wing: rectangular",
      "A flat wing of aspect ratio 5 at α = 6°. The pressure difference drives air round the tips, which\n"
      "leaves two trailing vortices, lowers the lift and causes induced drag."},
@@ -102,6 +109,19 @@ json elementToJson(const SceneElement& element) {
         return directionToJson({{"type", "doublet"}, {"strength", e->strength}, {"x", e->position.x}, {"y", e->position.y}, {"z", e->position.z}},
                                e->axis);
     }
+    if (const auto* e = std::get_if<VortexLine>(&element)) {
+        return directionToJson(
+            {{"type", "vortex_line"}, {"circulation", e->circulation}, {"x", e->position.x}, {"y", e->position.y}, {"z", e->position.z}}, e->axis);
+    }
+    if (const auto* e = std::get_if<VortexRing>(&element)) {
+        return directionToJson({{"type", "vortex_ring"},
+                                {"circulation", e->circulation},
+                                {"radius", e->radius},
+                                {"x", e->position.x},
+                                {"y", e->position.y},
+                                {"z", e->position.z}},
+                               e->axis);
+    }
     if (const auto* e = std::get_if<Wing>(&element)) {
         return {{"type", "wing"},
                 {"x", e->position.x},
@@ -136,6 +156,10 @@ SceneElement elementFromJson(const json& j) {
     if (type == "source") return PointSource{.strength = num("strength"), .position = point()};
     if (type == "doublet") return PointDoublet{.strength = num("strength"), .position = point(), .axis = direction()};
     if (type == "wall") return SymmetryPlane{.point = point(), .normal = direction()};
+    if (type == "vortex_line") return VortexLine{.circulation = num("circulation"), .position = point(), .axis = direction()};
+    if (type == "vortex_ring") {
+        return VortexRing{.circulation = num("circulation"), .position = point(), .axis = direction(), .radius = num("radius")};
+    }
     if (type == "wing") {
         Wing w{.position = point(), .span = num("span"), .rootChord = num("root_chord")};
         const std::string planform = j.value("planform", std::string("tapered"));

@@ -11,6 +11,14 @@
 // returns from +a, so an axis along the free stream makes a body, here a sphere of radius
 // R = (mu / (2 pi V_inf))^(1/3). mu is Anderson's strength, without the 1/(2 pi) of the 2D app.
 //
+// Vortices come as an endless straight line and as a ring, of circulation Gamma. The right hand gives the
+// sense: with the thumb along the axis, a positive Gamma turns the flow the way the fingers curl. So the flow
+// through the hole of a ring runs along its axis.
+//     vortex line    phi = Gamma theta / (2 pi)          V = Gamma / (2 pi) (a x r) / |a x r|^2
+//     vortex ring    phi = -Gamma Omega / (4 pi), Omega being the solid angle the ring is seen under
+// theta and Omega are not single-valued, so phi jumps: across a half-plane from the line, and across the disc
+// inside the ring. The ring's velocity takes the complete elliptic integrals K and E (Lamb, Art. 161).
+//
 // A wing has no formula of its own: it is a lifting surface whose vortices are solved for together with
 // the rest of the flow (vortex_lattice.hpp). Here is only its shape.
 //
@@ -118,12 +126,30 @@ struct Wing {
 // The angle of attack of the root chord in `stream`, seen along the span: in (-pi, pi].
 double angleOfAttack(const Wing& wing, Vec3 stream);
 
-using SceneElement = std::variant<UniformFlow, PointSource, PointDoublet, SymmetryPlane, Wing>;
+struct VortexLine {
+    double circulation = 1.0; // Gamma, right-handed about the axis
+    Vec3 position;            // any point of the line
+    Direction axis;
+
+    friend bool operator==(const VortexLine&, const VortexLine&) = default;
+};
+
+struct VortexRing {
+    double circulation = 1.0;
+    Vec3 position; // the centre
+    Direction axis;
+    double radius = 1.0; // > 0
+
+    friend bool operator==(const VortexRing&, const VortexRing&) = default;
+};
+
+using SceneElement = std::variant<UniformFlow, PointSource, PointDoublet, SymmetryPlane, Wing, VortexLine, VortexRing>;
 
 // One per SceneElement alternative, in the same order.
-enum class ElementKind { Uniform, Source, Doublet, Wall, Wing };
-inline constexpr std::array<ElementKind, 5> k_elementKinds = {ElementKind::Uniform, ElementKind::Source, ElementKind::Doublet,
-                                                               ElementKind::Wall, ElementKind::Wing};
+enum class ElementKind { Uniform, Source, Doublet, Wall, Wing, VortexLine, VortexRing };
+inline constexpr std::array<ElementKind, 7> k_elementKinds = {
+    ElementKind::Uniform, ElementKind::Source, ElementKind::Doublet, ElementKind::Wall,
+    ElementKind::Wing, ElementKind::VortexLine, ElementKind::VortexRing};
 
 inline ElementKind kindOf(const SceneElement& element) { return static_cast<ElementKind>(element.index()); }
 const char* kindName(ElementKind kind);
@@ -173,6 +199,20 @@ double potential(const PointSource& source, Vec3 p);
 double potential(const PointDoublet& doublet, Vec3 p);
 Gradient velocityGradient(const PointSource& source, Vec3 p);
 Gradient velocityGradient(const PointDoublet& doublet, Vec3 p);
+
+// Infinite or NaN on the vortex.
+Vec3 velocity(const VortexLine& line, Vec3 p);
+Vec3 velocity(const VortexRing& ring, Vec3 p);
+double potential(const VortexLine& line, Vec3 p);
+double potential(const VortexRing& ring, Vec3 p);
+Gradient velocityGradient(const VortexLine& line, Vec3 p);
+Gradient velocityGradient(const VortexRing& ring, Vec3 p);
+
+// How far p is from where the element is singular: its centre, or the nearest point of the vortex.
+double singularDistance(const PointSource& source, Vec3 p);
+double singularDistance(const PointDoublet& doublet, Vec3 p);
+double singularDistance(const VortexLine& line, Vec3 p);
+double singularDistance(const VortexRing& ring, Vec3 p);
 
 // The strength of the doublet that makes a sphere of radius R in a stream of speed V_inf, and back.
 double sphereDoubletStrength(double radius, double streamSpeed);

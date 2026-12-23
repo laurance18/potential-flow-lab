@@ -1,7 +1,8 @@
 // streamlines.hpp: streamlines and body surfaces of a 3D flow.
 //
 // A 3D flow has no stream function, so lines are traced: classical RK4 along the direction of the
-// velocity, with steps that shorten near the centre of a source or doublet.
+// velocity, with steps that shorten near the centre of a source or doublet and near a vortex. Lines that close, round a
+// vortex, end where they began.
 //
 // Bodies are found the way 2D ones are, from their stagnation points. Where a stream divides on the
 // nose of a body, two eigenvalues of the velocity gradient are positive (the flow spreads over the
@@ -33,8 +34,9 @@ struct StreamlineSettings {
 };
 
 // The free stream's lines start where they enter the box, `density` of them across it. Without a free
-// stream they leave every source, end in every sink and loop round every doublet instead. Wings in a
-// stream get a few more, close round each tip, where the grid would mostly miss the vortices.
+// stream they leave every source, end in every sink and loop round every doublet and vortex instead. Wings in a
+// stream get a few more, close round each tip, where the grid would mostly miss the vortices, and so do vortex
+// rings, round which fluid circulates that the grid never reaches.
 std::vector<Streamline> computeStreamlines(const FlowField& field, const StreamlineSettings& settings, double referenceSpeed);
 
 struct BodySurface {

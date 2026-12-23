@@ -16,14 +16,17 @@ other in a second window. The 2D mode is the full program and the 3D mode is a f
 
 ### 3D mode
 
-- Uniform flow, point sources and sinks, doublets (spheres) and symmetry walls with images, in any
-  direction; every parameter is live in the Elements panel, with undo and redo.
+- Uniform flow, point sources and sinks, doublets (spheres), vortex lines and rings, and symmetry walls with
+  images, in any direction. Move and turn them with the mouse in the view, or change every parameter live in
+  the Elements panel, with undo and redo.
 - **Wings** of any span, taper, sweep, dihedral, twist and NACA camber, or elliptical, solved with the
   vortex lattice method: lift, induced drag, pitching moment, span efficiency and the lift along the span.
   Several wings and walls act on each other (tail in the downwash, formation flight, ground effect).
 - A camera to turn, move and zoom, with front, side and top views, in perspective or not.
 - Streamlines as tubes coloured by speed, from a grid across the stream or a single sheet; tracer
   particles; stagnation points.
+- A movable slice coloured by speed, Cp or the disturbance of the stream, with the flow under the mouse in the
+  status bar.
 - Body surfaces (sphere, Rankine half-body and ovoid, a sphere near the ground, ...) traced from
   their stagnation points and coloured by Cp, with the highest speed and lowest Cp of each; a
   sphere is shown beside its exact values, 1.5 V∞ and −1.25.

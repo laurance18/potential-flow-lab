@@ -140,12 +140,14 @@ ImU32 elementColor(const SceneElement& element) {
     case ElementKind::Doublet: return k_doubletColor;
     case ElementKind::Wall: return k_wallColor;
     case ElementKind::Wing: return k_sheetColor;
+    case ElementKind::VortexLine:
+    case ElementKind::VortexRing: return k_vortexColor;
     case ElementKind::Uniform: break;
     }
     return k_uniformColor;
 }
 
-// The marker of a source, doublet, wall or wing at `at`; `arrow` is the world length of a direction arrow.
+// The marker of an element at `at`; `arrow` is the world length of a direction arrow.
 void drawMarker(ImDrawList* dl, const SceneElement& element, ImVec2 at, const Projector& onScreen, double arrow, float alpha) {
     const float s = uiScale();
     const ImU32 colour = fadeColor(elementColor(element), alpha);
@@ -159,6 +161,15 @@ void drawMarker(ImDrawList* dl, const SceneElement& element, ImVec2 at, const Pr
         if (const auto tip = onScreen(doublet->position + doublet->axis.unit() * arrow)) drawArrow(dl, at, *tip, colour);
         dl->AddCircleFilled(at, 7.0f * s, dark);
         dl->AddCircle(at, 5.5f * s, colour, 0, 2.2f * s);
+    } else if (kindOf(element) == ElementKind::VortexLine || kindOf(element) == ElementKind::VortexRing) {
+        const auto* line = std::get_if<VortexLine>(&element);
+        const auto* ring = std::get_if<VortexRing>(&element);
+        const Vec3 axis = line != nullptr ? line->axis.unit() : ring->axis.unit();
+        const double circulation = line != nullptr ? line->circulation : ring->circulation;
+        if (const auto tip = onScreen(*anchorPoint(element) + axis * arrow)) drawArrow(dl, at, *tip, colour);
+        dl->AddCircleFilled(at, 8.0f * s, dark);
+        // The way it turns, seen from here.
+        drawVortexGlyph(dl, at, 5.5f * s, (circulation >= 0.0) == (dot(axis, onScreen.camera.backward()) < 0.0), colour);
     } else if (std::holds_alternative<Wing>(element)) {
         const std::array<ImVec2, 4> diamond = {at + ImVec2(0.0f, -6.5f * s), at + ImVec2(6.5f * s, 0.0f), at + ImVec2(0.0f, 6.5f * s), at + ImVec2(-6.5f * s, 0.0f)};
         dl->AddConvexPolyFilled(diamond.data(), 4, dark);

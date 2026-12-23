@@ -71,6 +71,11 @@ void addWingLines(std::vector<LineVertex>& lines, const VortexLattice& lattice, 
 // area of the others goes with their strength.
 void addWake(Mesh& mesh, const VortexLattice& lattice, const FlowField& field, const Box3& box, double radius, Color color);
 
+// The part of a vortex in the box and the fluid, as a tube with arrows along its vorticity: round them the flow
+// turns the way the fingers of the right hand curl.
+void addVortex(Mesh& mesh, const VortexLine& vortex, const FlowField& field, const Box3& box, double radius, Color color);
+void addVortex(Mesh& mesh, const VortexRing& vortex, const FlowField& field, const Box3& box, double radius, Color color);
+
 // The cut through the flow, in the `color` of the velocity at each node and without shading, so that its colours are
 // those of the scale. Cells that are not all in the fluid are left out.
 void addSlice(Mesh& mesh, const SliceGrid& grid, const std::function<Color(Vec3)>& color);

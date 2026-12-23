@@ -61,6 +61,7 @@ constexpr Color k_wakeColor = rgba(255, 176, 70);
 constexpr double k_wakeRadius = 0.0014;     // of the strongest trailing vortex, in box diagonals
 constexpr double k_wingLineOffset = 0.0004; // box diagonals
 constexpr double k_negativeShare = 0.02;    // of that area with ΔCp < 0 before the scale goes below 0
+constexpr double k_vortexRadius = 1.0 / 300.0; // of the tubes that show vortices, relative to the box's diagonal
 constexpr int k_sliceNodes = 161;           // along the longer side of the slice
 constexpr unsigned k_sliceAlpha = 215;      // so that what is behind it shows faintly
 constexpr double k_sliceFastShare = 0.005;  // of the slice that may be faster than the end of its Cp scale
@@ -669,6 +670,21 @@ void App3D::buildMeshes() {
     if (view.showStagnationPoints) {
         for (const StagnationPoint& p : m_stagnationPoints) addBall(opaque, p.position, k_pointRadius * diagonal, k_pointColor);
     }
+
+    // The scene's own vortices come before their images. (Those of sources and doublets are only marked.)
+    const auto addVortices = [&](const auto& vortices) {
+        for (const auto& vortex : vortices) {
+            const auto own = [&vortex](const SceneElement& e) {
+                const auto* v = std::get_if<std::decay_t<decltype(vortex)>>(&e);
+                return v != nullptr && *v == vortex;
+            };
+            if (std::ranges::any_of(m_scene.elements, own)) {
+                addVortex(opaque, vortex, m_model.field, view.box, k_vortexRadius * diagonal, static_cast<Color>(k_vortexColor));
+            }
+        }
+    };
+    addVortices(m_model.field.lines);
+    addVortices(m_model.field.rings);
 
     std::vector<LineVertex> lines;
     if (view.showAxes) {

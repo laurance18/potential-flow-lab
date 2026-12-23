@@ -23,7 +23,7 @@ constexpr double k_stallAngle = 12.0 * std::numbers::pi / 180.0;
 bool close(double a, double b) { return std::abs(a - b) <= k_tolerance * (1.0 + std::max(std::abs(a), std::abs(b))); }
 bool close(Vec3 a, Vec3 b) { return close(a.x, b.x) && close(a.y, b.y) && close(a.z, b.z); }
 
-// True for two sources, or two doublets, with the same parameters.
+// True for two sources, doublets or vortices that make the same flow.
 bool same(const SceneElement& a, const SceneElement& b) {
     if (a.index() != b.index()) return false;
     if (const auto* s = std::get_if<PointSource>(&a)) {
@@ -34,15 +34,35 @@ bool same(const SceneElement& a, const SceneElement& b) {
         const auto& t = std::get<PointDoublet>(b);
         return close(s->strength, t.strength) && close(s->position, t.position) && close(s->axis.unit(), t.axis.unit());
     }
+    if (const auto* s = std::get_if<VortexLine>(&a)) {
+        const auto& t = std::get<VortexLine>(b);
+        return close(s->axis.unit() * s->circulation, t.axis.unit() * t.circulation) && close(singularDistance(*s, t.position), 0.0);
+    }
+    if (const auto* s = std::get_if<VortexRing>(&a)) {
+        const auto& t = std::get<VortexRing>(b);
+        return close(s->axis.unit() * s->circulation, t.axis.unit() * t.circulation) && close(s->position, t.position) && close(s->radius, t.radius);
+    }
     return false;
 }
 
 Vec3 mirrored(Vec3 direction, Vec3 normal) { return direction - normal * (2.0 * dot(direction, normal)); }
 
-// Image of a source or doublet.
+// Image of a source, doublet or vortex.
 SceneElement mirror(const SceneElement& element, const SymmetryPlane& wall) {
     if (const auto* s = std::get_if<PointSource>(&element)) {
         return PointSource{.strength = s->strength, .position = reflect(s->position, wall)};
+    }
+    // The flow of a line goes round its axis, so a mirror reverses it; that of a ring goes along its axis.
+    if (const auto* line = std::get_if<VortexLine>(&element)) {
+        return VortexLine{.circulation = -line->circulation,
+                          .position = reflect(line->position, wall),
+                          .axis = Direction::of(mirrored(line->axis.unit(), wall.normal.unit()))};
+    }
+    if (const auto* ring = std::get_if<VortexRing>(&element)) {
+        return VortexRing{.circulation = ring->circulation,
+                          .position = reflect(ring->position, wall),
+                          .axis = Direction::of(mirrored(ring->axis.unit(), wall.normal.unit())),
+                          .radius = ring->radius};
     }
     const auto& d = std::get<PointDoublet>(element);
     return PointDoublet{.strength = d.strength,
@@ -163,11 +183,47 @@ void addWingWarnings(const Scene& scene, const FlowModel& model, std::size_t i, 
     if (outside) warnings.push_back(std::format("Wing #{} reaches out of the region shown (View → Region shown).", i + 1));
 }
 
+// Notes about vortex `i` (0-based) of the scene.
+void addVortexWarnings(const Scene& scene, std::size_t i, std::vector<std::string>& warnings) {
+    const SceneElement& element = scene.elements[i];
+    const Box3& box = scene.view.box;
+    const auto* line = std::get_if<VortexLine>(&element);
+    const auto* ring = std::get_if<VortexRing>(&element);
+    for (std::size_t j = 0; j < scene.elements.size(); ++j) {
+        const auto* wall = std::get_if<SymmetryPlane>(&scene.elements[j]);
+        if (wall == nullptr) continue;
+        const double distance = wall->distance(*anchorPoint(element));
+        const double across = std::abs(dot(line != nullptr ? line->axis.unit() : ring->axis.unit(), wall->normal.unit()));
+        // How far it reaches to either side of its middle.
+        const double reach = ring != nullptr ? ring->radius * std::sqrt(std::max(0.0, 1.0 - across * across))
+                             : across > k_tolerance ? std::numeric_limits<double>::infinity()
+                                                    : 0.0;
+        if (distance + reach < -k_tolerance) {
+            warnings.push_back(std::format("Element #{} is behind wall #{}, outside the flow. Only its image is in the fluid; turn the "
+                                           "wall's normal round to swap the sides.", i + 1, j + 1));
+        } else if (distance - reach <= k_tolerance && !same(element, mirror(element, *wall))) {
+            if (reach <= k_tolerance || (ring != nullptr && std::abs(distance) <= k_tolerance && across > 1.0 - k_tolerance)) {
+                warnings.push_back(std::format("Element #{} lies in wall #{}: its image cancels it, so it has no effect.", i + 1, j + 1));
+            } else {
+                warnings.push_back(std::format("Element #{} goes through wall #{} at an angle: its image comes out of the wall there, "
+                                               "into the fluid.", i + 1, j + 1));
+            }
+        }
+    }
+    bool inView = box.contains(*anchorPoint(element));
+    if (line != nullptr) {
+        double t0 = -std::numeric_limits<double>::infinity();
+        double t1 = std::numeric_limits<double>::infinity();
+        inView = clipLine(line->position, line->axis.unit(), box, t0, t1);
+    }
+    if (!inView) warnings.push_back(std::format("Element #{} is outside the region shown (View → Region shown).", i + 1));
+}
+
 } // namespace
 
 FlowModel buildFlowModel(const Scene& scene) {
     FlowModel model;
-    std::vector<SceneElement> centred; // the sources and doublets
+    std::vector<SceneElement> centred; // the sources, doublets and vortices
     for (const SceneElement& element : scene.elements) {
         if (const auto* uniform = std::get_if<UniformFlow>(&element)) model.field.freeStream += uniform->velocity();
         else if (const auto* wall = std::get_if<SymmetryPlane>(&element)) model.field.walls.push_back(*wall);
@@ -182,6 +238,8 @@ FlowModel buildFlowModel(const Scene& scene) {
         for (const SceneElement& element : *list) {
             if (const auto* source = std::get_if<PointSource>(&element)) model.field.sources.push_back(*source);
             if (const auto* doublet = std::get_if<PointDoublet>(&element)) model.field.doublets.push_back(*doublet);
+            if (const auto* line = std::get_if<VortexLine>(&element)) model.field.lines.push_back(*line);
+            if (const auto* ring = std::get_if<VortexRing>(&element)) model.field.rings.push_back(*ring);
         }
     }
     model.freeStreamSpeed = length(model.field.freeStream);
@@ -197,6 +255,7 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
         if (const auto* uniform = std::get_if<UniformFlow>(&elements[i])) stream += uniform->velocity();
         const ElementKind kind = kindOf(elements[i]);
         if (kind == ElementKind::Wing) addWingWarnings(scene, model, i, warnings);
+        if (kind == ElementKind::VortexLine || kind == ElementKind::VortexRing) addVortexWarnings(scene, i, warnings);
         if (kind != ElementKind::Source && kind != ElementKind::Doublet) continue;
         const Vec3 p = *anchorPoint(elements[i]);
         for (std::size_t j = 0; j < elements.size(); ++j) {

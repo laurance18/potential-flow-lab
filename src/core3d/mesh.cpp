@@ -246,6 +246,59 @@ void addWake(Mesh& mesh, const VortexLattice& lattice, const FlowField& field, c
     }
 }
 
+namespace {
+
+constexpr int k_ringSides = 96;
+constexpr double k_vortexArrow = 4.0;         // length of the arrow heads on a vortex, in radii of its tube
+constexpr double k_vortexArrowSpacing = 40.0; // likewise
+
+// Draws `curve`, leaving out what is behind a wall or outside the box.
+void addVortexCurve(Mesh& mesh, const std::vector<Vec3>& curve, const FlowField& field, const Box3& box, double radius, Color color) {
+    const auto plain = [color](double) { return color; };
+    Streamline piece;
+    const auto finish = [&] {
+        if (piece.points.size() > 1) {
+            piece.speeds.assign(piece.points.size(), 1.0);
+            addTube(mesh, piece, radius, plain);
+            addArrows(mesh, piece, k_vortexArrowSpacing * radius, k_vortexArrow * radius, plain);
+        }
+        piece = {};
+    };
+    for (const Vec3 p : curve) {
+        if (box.contains(p) && field.inDomain(p)) piece.points.push_back(p);
+        else finish();
+    }
+    finish();
+}
+
+} // namespace
+
+void addVortex(Mesh& mesh, const VortexLine& vortex, const FlowField& field, const Box3& box, double radius, Color color) {
+    double t0 = -std::numeric_limits<double>::infinity();
+    double t1 = std::numeric_limits<double>::infinity();
+    Vec3 along = vortex.axis.unit();
+    if (vortex.circulation < 0.0) along = -along;
+    if (!clipLine(vortex.position, along, box, t0, t1)) return;
+    constexpr int pieces = 200; // so that a wall cuts it nearly where it should
+    std::vector<Vec3> curve;
+    for (int i = 0; i <= pieces; ++i) {
+        const double t = std::clamp(static_cast<double>(i) / pieces, 1e-9, 1.0 - 1e-9); // not outside the box by rounding
+        curve.push_back(vortex.position + along * (t0 + (t1 - t0) * t));
+    }
+    addVortexCurve(mesh, curve, field, box, radius, color);
+}
+
+void addVortex(Mesh& mesh, const VortexRing& vortex, const FlowField& field, const Box3& box, double radius, Color color) {
+    const auto [u, v] = frameAround(vortex.axis.unit());
+    const double sense = vortex.circulation < 0.0 ? -1.0 : 1.0;
+    std::vector<Vec3> curve;
+    for (int i = 0; i <= k_ringSides; ++i) {
+        const double angle = sense * 2.0 * std::numbers::pi * i / k_ringSides;
+        curve.push_back(vortex.position + (u * std::cos(angle) + v * std::sin(angle)) * vortex.radius);
+    }
+    addVortexCurve(mesh, curve, field, box, radius, color);
+}
+
 void addSlice(Mesh& mesh, const SliceGrid& grid, const std::function<Color(Vec3)>& color) {
     const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
     for (std::size_t row = 0; row < grid.rows; ++row) {

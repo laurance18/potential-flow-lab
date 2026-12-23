@@ -29,6 +29,9 @@ pfl_embed_resources(pfl_examples
         examples/3d/sphere_over_ground.json
         examples/3d/two_spheres.json
         examples/3d/source_and_sink.json
+        examples/3d/vortex_ring.json
+        examples/3d/vortex_ring_ground.json
+        examples/3d/swirling_flow.json
         examples/3d/wing_rectangular.json
         examples/3d/wing_swept.json
         examples/3d/wing_delta.json

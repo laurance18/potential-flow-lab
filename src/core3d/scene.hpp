@@ -1,7 +1,7 @@
 // scene.hpp: what the user builds, edits and saves in the 3D mode, and the flow model derived from it.
 //
 // Walls use the method of images, as in 2D: a mirrored source keeps its strength, a mirrored doublet
-// has its axis mirrored, and a uniform flow keeps only its part along every wall. One wall, or walls
+// or vortex ring has its axis mirrored, a mirrored vortex line turns the other way, and a uniform flow keeps only its part along every wall. One wall, or walls
 // meeting at pi/k, close exactly; between parallel walls the images go on for ever, so they are cut
 // off and FlowModel::imagesExact is false. A mirrored wing has the same circulation the other way round, and
 // the wings are solved with their images there.

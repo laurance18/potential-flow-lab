@@ -533,9 +533,10 @@ a sphere in a uniform stream; **File → New** gives an empty scene and **Exampl
 | Mouse or button | What it does |
 |---|---|
 | Drag | Turns the view about its centre. |
+| Drag a marker | Moves the element across the view. Seen from the front, the side or the top, that is along two axes only. |
 | Right-drag, middle-drag or Shift + drag | Moves the view. |
 | Scroll | Zooms. |
-| Click a marker | Selects the element and shows it in the Elements panel. Delete removes it. |
+| Click a marker | Selects the element and shows it in the Elements panel. Delete removes it. A selected element has three arrows, red, green and blue, to drag it along x, y or z, and a ring at the tip of its axis, to turn it. |
 | **3D**, **Front**, **Side**, **Top** | Standard views; the last three are without perspective, so lengths can be compared. |
 | **Fit** | Shows the whole region from the current direction. |
 
@@ -551,6 +552,8 @@ element. Undo and Redo (Ctrl+Z, Ctrl+Y) work as in 2D.
 | Source / sink | φ = −Λ / 4πr | Volume flow rate Λ (negative: sink) and position |
 | Doublet | φ = μ cos θ / 4πr² | Strength μ, position and axis; θ is measured from the axis |
 | Symmetry wall | the images of the others | A point on the wall and its normal, which points into the fluid |
+| Vortex line | φ = Γθ / 2π | Circulation Γ, a point on the line and its axis. The line is straight and endless |
+| Vortex ring | φ = −ΓΩ / 4π | Circulation Γ, radius, centre and axis; Ω is the solid angle the ring is seen under |
 | Wing | a lattice of vortex rings with a wake | Planform, span, chords, incidence, sweep, dihedral, twist, camber, position, attitude and number of panels |
 
 Directions are two angles: the **azimuth**, counter-clockwise from +x seen from above, and the
@@ -560,7 +563,13 @@ Directions are two angles: the **azimuth**, counter-clockwise from +x seen from 
   Set **Sphere radius R** and the program works out μ.
 - A source in the stream makes a **half-body** whose radius tends to √(Λ / πV∞) downstream. A
   source with an equal sink downstream makes a closed **Rankine ovoid**.
-- A wall mirrors every source, doublet and wing behind it and keeps only the part of the uniform flow
+- Vortices are right-handed: with the thumb along the axis, a positive Γ turns the flow the way the fingers
+  curl. So a vortex ring with Γ > 0 blows along its axis. The arrows on a line or ring show the direction of its
+  vorticity.
+- A vortex line along the stream makes the flow **wind round it** in corkscrews with a pitch of 4π²r²V∞/Γ.
+- A vortex ring that blows against the stream faster than the stream comes, Γ/2R > V∞, holds on to a **body of
+  fluid** that goes round and round with it, as a smoke ring does. The body surface shows how far it reaches.
+- A wall mirrors every other element behind it and keeps only the part of the uniform flow
   along it. The region behind it is not part of the flow. The status bar shows the largest flow
   through the walls, which should be 0 apart from rounding. Parallel walls would need endless
   images; the program stops after a number of them and says so in a warning.
@@ -604,7 +613,7 @@ What the model leaves out:
 
 - **Streamlines**, coloured by speed. They start on a grid across the stream. View → **Start on** can
   use a single row instead, which gives a sheet that is easier to read, and **Row offset** moves it.
-  Without a uniform flow, they start at the sources and doublets.
+  Without a uniform flow, they start at the sources, doublets and vortices.
 - **Body surfaces**, coloured by Cp = 1 − |V|²/V∞². The program finds the stagnation point on the
   nose, follows the streamlines that leave it and joins them into a surface. The panel lists each
   body with its highest speed and lowest Cp. A lone sphere is compared with the exact values,
@@ -612,6 +621,11 @@ What the model leaves out:
 - **Wings**, coloured by ΔCp, the pressure below minus the pressure above. It peaks at the leading edge, and the
   scale leaves out the highest 5% of the area. **Trailing vortices** are the orange tubes behind a wing, thicker
   where they are stronger. A few more streamlines start round the wing tips.
+- **Vortices** as yellow tubes with arrows along their vorticity.
+- A **slice** (View → Slice): a cut across x, y or z, coloured by the speed, by Cp or by the *disturbance*
+  |V − V∞|, which is what the elements add to the uniform flow. A slice across x behind a wing shows its two tip
+  vortices that way. Drag the white arrows on its edge to move it. With the mouse over it, the status bar
+  shows the position, the velocity, its size and Cp at that point.
 - **Stagnation points** as white balls, and **tracer particles** carried by the flow.
 
 View → **Region shown** sets the limits of the box. Streamlines, bodies and particles are worked out
@@ -620,8 +634,7 @@ inside it.
 ### Files
 
 3D scenes are JSON files too, with their own format name. **File → Export image (PNG)...** saves the
-view as shown, without the buttons. The 3D mode does not yet have vortices of its own, thick wings
-or panel bodies, CSV export, recordings or the physics checks window.
+view as shown, without the buttons. The 3D mode does not yet have thick wings or panel bodies, CSV export, recordings or the physics checks window.
 
 ## Verifying the physics
 

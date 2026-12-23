@@ -1,0 +1,9 @@
+{
+  "format": "pfl-scene-3d",
+  "version": 1,
+  "elements": [
+    {"type": "uniform", "speed": 1, "azimuth_deg": 0, "elevation_deg": 0},
+    {"type": "vortex_ring", "circulation": 5, "radius": 1, "x": 0, "y": 0, "z": 0, "azimuth_deg": 180, "elevation_deg": 0}
+  ],
+  "view": {"streamline_seeds": "vertical", "streamline_density": 13, "bodies": false, "slice": {"axis": "y", "position": 0, "quantity": "speed"}}
+}

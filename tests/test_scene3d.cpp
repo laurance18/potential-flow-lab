@@ -32,6 +32,8 @@ flow3d::Scene sampleScene() {
     wing.chordPanels = 7;
     wing.spanPanels = 18;
     scene.elements.push_back(wing);
+    scene.elements.push_back(flow3d::VortexLine{.circulation = -1.25, .position = {0.0, 1.0, 2.0}, .axis = {0.5, 0.25}});
+    scene.elements.push_back(flow3d::VortexRing{.circulation = 3.5, .position = {1.0, 0.0, 0.5}, .axis = {-0.5, 0.75}, .radius = 0.625});
     scene.view.showWakes = false;
     scene.view.slice = {.show = true, .axis = flow3d::SliceAxis::Z, .position = 0.375, .quantity = flow3d::SliceQuantity::Disturbance};
     scene.view.box = {{-1.0, -2.0, -3.0}, {4.0, 5.0, 6.0}};
@@ -66,7 +68,16 @@ TEST_CASE("3D scene: saving and loading gives the same scene") {
     const Scene3DLoadResult loaded = scene3dFromJson(scene3dToJson(scene));
     REQUIRE_MESSAGE(loaded.scene.has_value(), loaded.error);
     const flow3d::Scene& s = *loaded.scene;
-    REQUIRE(s.elements.size() == 5);
+    REQUIRE(s.elements.size() == 7);
+    const auto& line = std::get<flow3d::VortexLine>(s.elements[5]);
+    CHECK(line.circulation == -1.25);
+    CHECK(line.position == flow3d::Vec3{0.0, 1.0, 2.0});
+    CHECK(line.axis.azimuth == Approx(0.5));
+    const auto& ring = std::get<flow3d::VortexRing>(s.elements[6]);
+    CHECK(ring.circulation == 3.5);
+    CHECK(ring.radius == 0.625);
+    CHECK(ring.position == flow3d::Vec3{1.0, 0.0, 0.5});
+    CHECK(ring.axis.elevation == Approx(0.75));
     const auto& uniform = std::get<flow3d::UniformFlow>(s.elements[0]);
     CHECK(uniform.speed == 1.7);
     CHECK(uniform.direction.azimuth == Approx(0.4));
