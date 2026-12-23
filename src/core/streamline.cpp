@@ -105,7 +105,7 @@ public:
     // Unit flow direction at p, or nullopt where a line must stop.
     std::optional<Vec2> direction(Vec2 p) const {
         if (!m_settings.bounds.contains(p) || !m_field.inDomain(p) ||
-            m_field.nearSingularity(p, m_settings.singularRadius)) {
+            m_field.nearSingularity(p, m_settings.singularRadius) || (m_settings.orthogonal && m_field.rotational(p))) {
             return std::nullopt;
         }
         const Vec2 v = m_field.velocity(p);

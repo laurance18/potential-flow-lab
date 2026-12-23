@@ -12,7 +12,8 @@
 // With `orthogonal` set, the same tracer follows the rotated field perp(v)/|v| instead. Those curves
 // cross every streamline at right angles, and since grad phi = v is normal to them, phi is constant
 // along each: they are the equipotential lines. Tracing them (rather than contouring phi) avoids the
-// branch cut of phi around a vortex, where phi is multivalued.
+// branch cut of phi around a vortex, where phi is multivalued. They stop at a vortex patch: the fluid
+// inside it turns, and has no phi.
 //
 // Live changes (a sweep, a slider, a drag, a pan) recompute the lines every frame. Seeded from
 // scratch, a tiny change in the field changes which seeds find room, and that cascades through the

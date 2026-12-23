@@ -16,6 +16,8 @@ pfl_embed_resources(pfl_examples
         examples/free_vortex_dipole.json
         examples/free_vortex_wall.json
         examples/free_vortex_collapse.json
+        examples/free_patches_merge.json
+        examples/free_patches_orbit.json
         examples/corner_flow_90deg.json
         examples/flat_plate_edge.json
         examples/panel_cylinder.json

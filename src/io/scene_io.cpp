@@ -40,6 +40,17 @@ json elementToJson(const SceneElement& element) {
                 if (e.pinned) j["pinned"] = true;
                 return j;
             },
+            [](const VortexPatch& e) -> json {
+                json j = {{"type", "vortex_patch"}, {"circulation", e.circulation}, {"x", e.position.x},
+                          {"y", e.position.y},      {"radius", e.radius},           {"vortices", e.count}};
+                if (e.pinned) j["pinned"] = true;
+                if (e.deformed()) {
+                    json points = json::array();
+                    for (const Vec2 p : e.shape) points.push_back({p.x, p.y});
+                    j["shape"] = points;
+                }
+                return j;
+            },
             [](const Doublet& e) -> json {
                 return {{"type", "doublet"},  {"strength", e.strength},          {"x", e.position.x},
                         {"y", e.position.y}, {"beta_deg", e.angle * k_degrees}};
@@ -100,6 +111,15 @@ SceneElement elementFromJson(const json& j) {
     if (type == "uniform") return UniformFlow{.speed = num("speed"), .angle = num("alpha_deg") / k_degrees};
     if (type == "source") return SourceSink{.strength = num("strength"), .position = point()};
     if (type == "vortex") return Vortex{.circulation = num("circulation"), .position = point(), .pinned = j.value("pinned", false)};
+    if (type == "vortex_patch") {
+        VortexPatch patch{.circulation = num("circulation"), .position = point(), .radius = num("radius"),
+                          .count = j.at("vortices").get<int>(), .pinned = j.value("pinned", false)};
+        if (j.contains("shape")) {
+            for (const json& p : j.at("shape")) patch.shape.push_back({p.at(0).get<double>(), p.at(1).get<double>()});
+            if (!patch.deformed()) throw std::runtime_error("\"shape\" must have as many points as \"vortices\" says");
+        }
+        return patch;
+    }
     if (type == "doublet") {
         return Doublet{.strength = num("strength"), .position = point(), .angle = num("beta_deg") / k_degrees};
     }

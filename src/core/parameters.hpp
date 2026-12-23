@@ -15,8 +15,11 @@
 namespace pfl {
 
 // What a parameter measures; the UI picks the slider range and units from it. Length: a positive
-// size; Count: a whole number (set() rounds what it is given).
-enum class ParameterKind { Speed, Strength, Angle, X, Y, Length, Count };
+// size; Count: a whole number of panels, VortexCount: of the vortices in a patch (set() rounds what it is
+// given).
+enum class ParameterKind { Speed, Strength, Angle, X, Y, Length, Count, VortexCount };
+
+inline bool isWholeNumber(ParameterKind kind) { return kind == ParameterKind::Count || kind == ParameterKind::VortexCount; }
 
 struct ElementParameter {
     const char* label; // UTF-8 symbol, e.g. "Γ", "x₀", "α"

@@ -30,6 +30,12 @@ Complex FlowField::complexVelocity(Vec2 p) const {
     }
     for (const SourcePanels& body : panelBodies) w += body.complexVelocity(p);
     for (const VortexSheet& sheet : vortexSheets) w += sheet.complexVelocity(p);
+    if (patchSamples && patchSamples->contains(p)) {
+        const Vec2 v = patchSamples->velocity(p);
+        w += Complex{v.x, -v.y};
+    } else if (patches) {
+        w += patches->complexVelocity(p);
+    }
     return w;
 }
 
@@ -43,7 +49,14 @@ Complex FlowField::complexPotential(Vec2 p) const {
     }
     for (const SourcePanels& body : panelBodies) f += body.complexPotential(p);
     for (const VortexSheet& sheet : vortexSheets) f += sheet.complexPotential(p);
+    if (patches) f += patches->complexPotential(p);
     return f;
+}
+
+FlowField FlowField::sampled(const Rect& bounds) const {
+    FlowField field = *this;
+    if (patches) field.patchSamples = std::make_shared<const CloudGrid>(*patches, bounds);
+    return field;
 }
 
 bool FlowField::inDomain(Vec2 p) const {

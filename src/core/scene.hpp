@@ -2,7 +2,7 @@
 // the dye rakes and the plot settings, and the flow model derived from it.
 //
 // buildFlowModel() turns a scene into the field that is actually evaluated: every flow element,
-// the wall images of its sources, vortices and doublets, and its uniform flows reduced to what the
+// the wall images of its sources, vortices (patches of them too) and doublets, and its uniform flows reduced to what the
 // walls allow (see image_system.hpp). The UI shows warnings for configurations that are legal but
 // easy to misread (coincident singularities, elements on a wall, truncated images, ...).
 #pragma once
@@ -13,6 +13,7 @@
 #include "core/image_system.hpp"
 #include "core/panel_method.hpp"
 #include "core/vec2.hpp"
+#include "core/vortex_patch.hpp"
 #include "core/vortex_sheet.hpp"
 
 #include <array>
@@ -25,12 +26,13 @@
 namespace pfl {
 
 using SceneElement =
-    std::variant<UniformFlow, SourceSink, Vortex, Doublet, SectorFlow, SymmetryWall, PanelBody, ThinAirfoil>;
+    std::variant<UniformFlow, SourceSink, Vortex, VortexPatch, Doublet, SectorFlow, SymmetryWall, PanelBody, ThinAirfoil>;
 
 // One per SceneElement alternative, in the same order.
-enum class ElementKind { Uniform, SourceSink, Vortex, Doublet, Sector, Wall, PanelBody, ThinAirfoil };
-inline constexpr std::array<ElementKind, 8> k_elementKinds = {ElementKind::Uniform, ElementKind::SourceSink,
-                                                               ElementKind::Vortex,  ElementKind::Doublet,
+enum class ElementKind { Uniform, SourceSink, Vortex, VortexPatch, Doublet, Sector, Wall, PanelBody, ThinAirfoil };
+inline constexpr std::array<ElementKind, 9> k_elementKinds = {ElementKind::Uniform, ElementKind::SourceSink,
+                                                               ElementKind::Vortex,  ElementKind::VortexPatch,
+                                                               ElementKind::Doublet,
                                                                ElementKind::Sector,  ElementKind::Wall,
                                                                ElementKind::PanelBody, ElementKind::ThinAirfoil};
 
@@ -49,7 +51,7 @@ std::string describe(const SceneElement& element);
 // Why the parameters are invalid, or nullopt if they are fine.
 std::optional<std::string> sceneElementError(const SceneElement& element);
 
-// The point an element is drawn at and dragged by: the position of a source, vortex or doublet, the
+// The point an element is drawn at and dragged by: the position of a source, vortex, patch or doublet, the
 // vertex of a sector, the reference point of a wall, the centre of a panel body, the middle of a
 // thin airfoil's chord. nullopt for a uniform flow, which has none.
 std::optional<Vec2> anchorPoint(const SceneElement& element);
@@ -91,7 +93,7 @@ struct Scene {
     MotionSettings motion;
 };
 
-// A vortex that is not pinned.
+// A vortex or vortex patch that is not pinned.
 bool isFreeVortex(const SceneElement& element);
 
 // Why the vortices of this scene cannot move, or nullopt if they can. They move among uniform flows,
@@ -111,10 +113,14 @@ struct FlowModel {
     Vec2 freeStream;                  // sum of the constrained uniform flows
     double freeStreamSpeed = 0.0;     // |freeStream|
     bool steady = true;               // false while vortices move (vorticesMove())
+    bool rotational = false;          // there is a vortex patch, whose fluid turns
 
     // The reference speed of Cp = 1 - |V|^2 / V_inf^2, or 0 if there is no Cp: without a free stream,
-    // and in an unsteady flow, where Bernoulli's equation has a d(phi)/dt term that this leaves out.
-    double pressureReference() const { return steady ? freeStreamSpeed : 0.0; }
+    // in an unsteady flow, where Bernoulli's equation has a d(phi)/dt term that this leaves out, and with
+    // a vortex patch, inside which its constant changes from streamline to streamline.
+    double pressureReference() const { return steady && !rotational ? freeStreamSpeed : 0.0; }
+    // Why there is no Cp, or nullptr if there is.
+    const char* noPressureReason() const;
 };
 
 // Panel bodies and thin airfoils are solved against the rest of the flow (images included) unless

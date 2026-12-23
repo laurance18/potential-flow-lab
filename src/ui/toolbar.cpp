@@ -53,7 +53,10 @@ ToolbarAction drawToolbar(ImVec2 pos, ImVec2 size, const ToolbarState& state) {
         ImGui::PushID(static_cast<int>(kind));
         if (ImGui::InvisibleButton("##tool", ImVec2(button, button))) action.element = kind;
         drawToolIcon(dl, buttonBackground(state.placing == kind), 0.78f * button, kind);
-        if (kind == ElementKind::ThinAirfoil) {
+        if (kind == ElementKind::VortexPatch) {
+            ImGui::SetItemTooltip("%s\nA disc of many small vortices. With View → Free vortices on, it changes shape, and "
+                                  "two of them can merge.", kindName(kind));
+        } else if (kind == ElementKind::ThinAirfoil) {
             ImGui::SetItemTooltip("%s\nThin-airfoil theory: a vortex sheet on the camber line, with the Kutta condition "
                                   "at the trailing edge.", kindName(kind));
         } else {

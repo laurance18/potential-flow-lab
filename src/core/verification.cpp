@@ -8,6 +8,8 @@
 #include "core/streamline.hpp"
 #include "core/surface_pressure.hpp"
 #include "core/sweep.hpp"
+#include "core/vortex_motion.hpp"
+#include "core/vortex_patch.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -567,6 +569,10 @@ SceneElement turnedElement(SceneElement element, double a) {
                 e.angle += a;
             } else if constexpr (std::is_same_v<T, SourceSink> || std::is_same_v<T, Vortex>) {
                 e.position = turned(e.position, a);
+            } else if constexpr (std::is_same_v<T, VortexPatch>) {
+                std::vector<Vec2> points = patchVortices(e);
+                for (Vec2& p : points) p = turned(p, a);
+                setPatchVortices(e, points);
             } else if constexpr (std::is_same_v<T, Doublet>) {
                 e.position = turned(e.position, a);
                 e.angle += a;
@@ -598,6 +604,11 @@ SceneElement mirroredElement(SceneElement element) {
                 e.position = mirroredInX(e.position);
             } else if constexpr (std::is_same_v<T, Vortex>) {
                 e.position = mirroredInX(e.position);
+                e.circulation = -e.circulation;
+            } else if constexpr (std::is_same_v<T, VortexPatch>) {
+                std::vector<Vec2> points = patchVortices(e);
+                for (Vec2& p : points) p = mirroredInX(p);
+                setPatchVortices(e, points);
                 e.circulation = -e.circulation;
             } else if constexpr (std::is_same_v<T, Doublet>) {
                 e.position = mirroredInX(e.position);
@@ -3029,6 +3040,317 @@ VerificationResult thinBoundary() {
 }
 
 
+// --- Free vortices --------------------------------------------------------------------------
+
+Scene freeScene(std::vector<SceneElement> elements) {
+    return withPlot({.elements = std::move(elements), .motion = {.freeVortices = true}}, [](PlotSettings& plot) {
+        plot.streamlineDensity = 16;
+        plot.showStagnationPoints = false;
+        plot.showParticles = false;
+    });
+}
+
+// Moves the vortices of `scene` on by `time` in `frames` frames, as the program does while it plays.
+void play(Scene& scene, VortexMotion& motion, double time, int frames) {
+    for (int i = 0; i < frames; ++i) motion.advance(scene, time / frames);
+}
+
+// Every vortex of a scene, those of its patches one by one.
+std::vector<Vortex> everyVortex(const Scene& scene) {
+    std::vector<Vortex> all;
+    for (const SceneElement& element : scene.elements) {
+        if (const auto* vortex = std::get_if<Vortex>(&element)) all.push_back(*vortex);
+        const auto* patch = std::get_if<VortexPatch>(&element);
+        if (patch == nullptr) continue;
+        for (const Vec2 p : patchVortices(*patch)) all.push_back({.circulation = patch->circulation / patch->count, .position = p});
+    }
+    return all;
+}
+
+// What free vortices without walls or other elements conserve.
+struct Conserved {
+    Vec2 centre;         // sum Gamma z / sum Gamma
+    double spread = 0.0; // sum Gamma |z|^2
+    double energy = 0.0; // sum over pairs of Gamma_i Gamma_j ln r_ij; for point vortices only
+};
+
+Conserved conservedBy(const std::vector<Vortex>& vortices) {
+    Conserved c;
+    double total = 0.0;
+    for (std::size_t i = 0; i < vortices.size(); ++i) {
+        const Vortex& v = vortices[i];
+        total += v.circulation;
+        c.centre += v.position * v.circulation;
+        c.spread += v.circulation * lengthSquared(v.position);
+        for (std::size_t j = 0; j < i; ++j) c.energy += v.circulation * vortices[j].circulation * std::log(length(v.position - vortices[j].position));
+    }
+    c.centre = c.centre / total;
+    return c;
+}
+
+Scene freePairScene() {
+    return freeScene({Vortex{.circulation = 5.0, .position = {-0.8, 0.0}}, Vortex{.circulation = 2.0, .position = {0.8, 0.3}}});
+}
+
+VerificationResult freePair() {
+    const Scene original = freePairScene();
+    const Vortex a = std::get<Vortex>(original.elements[0]);
+    const Vortex b = std::get<Vortex>(original.elements[1]);
+    const double total = a.circulation + b.circulation;
+    const double d = length(b.position - a.position);
+    const Vec2 centre = (a.position * a.circulation + b.position * b.circulation) / total;
+    const double period = 4.0 * pi * pi * d * d / total;
+
+    VerificationResult r;
+    r.tolerance = 1e-7;
+    r.errorLabel = "max distance from the exact path / d";
+    Scene scene = original;
+    VortexMotion motion;
+    motion.begin(scene);
+    constexpr int stops = 40;
+    double widest = 0.0;
+    for (int k = 1; k <= stops; ++k) {
+        play(scene, motion, period / stops, 8);
+        const double angle = -2.0 * pi * k / stops; // clockwise, both circulations being positive
+        const Vec2 now[] = {*anchorPoint(scene.elements[0]), *anchorPoint(scene.elements[1])};
+        r.error = std::max({r.error, length(now[0] - centre - turned(a.position - centre, angle)) / d,
+                            length(now[1] - centre - turned(b.position - centre, angle)) / d});
+        widest = std::max(widest, std::abs(length(now[1] - now[0]) / d - 1.0));
+        r.samples += 2;
+    }
+    r.comparisons = {{std::format("Vortex 1 after one turn, t = {}", num(motion.time())), vec(*anchorPoint(scene.elements[0])), vec(a.position)},
+                     {"Vortex 2 after one turn", vec(*anchorPoint(scene.elements[1])), vec(b.position)},
+                     {"max change of the distance between them / d", num(widest), "0"}};
+
+    // Opposite circulations travel straight on, at right angles to the line between them.
+    Scene dipole = freeScene({Vortex{.circulation = 4.0, .position = {-2.0, 0.5}}, Vortex{.circulation = -4.0, .position = {-2.0, -0.5}}});
+    motion.begin(dipole);
+    play(dipole, motion, 4.0, 200);
+    const double speed = 4.0 / (2.0 * pi);
+    const Vec2 moved = (*anchorPoint(dipole.elements[0]) - Vec2{-2.0, 0.5}) / 4.0;
+    r.error = std::max(r.error, std::abs(length(moved) / speed - 1.0));
+    ++r.samples;
+    r.comparisons.push_back({"Speed of a pair ±Γ = 4 a distance 1 apart", num(length(moved)), num(speed)});
+    r.note = std::format("The circulations 5 and 2 turn about their centre of vorticity {} for one full turn.", point(centre));
+    return finish(std::move(r));
+}
+
+Scene freeWallScene() {
+    return freeScene({SymmetryWall{.point = {0.0, -1.5}}, Vortex{.circulation = -6.0, .position = {-2.0, -0.7}}});
+}
+
+VerificationResult freeWall() {
+    const Scene original = freeWallScene();
+    VerificationResult r;
+    r.tolerance = 1e-8;
+    r.errorLabel = "max |distance moved − U t| / U t";
+    const auto compare = [&r](std::string label, Scene scene, std::size_t vortex, double speed) {
+        const Vec2 start = *anchorPoint(scene.elements[vortex]);
+        VortexMotion motion;
+        motion.begin(scene);
+        play(scene, motion, 3.0, 180);
+        const Vec2 moved = *anchorPoint(scene.elements[vortex]) - start;
+        r.error = std::max(r.error, length(moved - Vec2{3.0 * speed, 0.0}) / (3.0 * std::abs(speed)));
+        ++r.samples;
+        r.comparisons.push_back({std::move(label), vec(moved / 3.0), vec({speed, 0.0})});
+    };
+    // The image, −Γ at 2a, carries it along: with Γ > 0 (clockwise) above a wall, to the left.
+    compare("Velocity 0.8 above a wall, Γ = −6", original, 1, 6.0 / (4.0 * pi * 0.8));
+    // In a channel of height H, at y above the lower wall: U = −Γ cot(πy/H) / 4H.
+    const double height = 3.0;
+    for (const double y : {0.6, 1.5, 2.1}) {
+        const Scene channel = freeScene({SymmetryWall{.point = {0.0, -1.5}}, SymmetryWall{.point = {0.0, 1.5}},
+                                         Vortex{.circulation = 3.0, .position = {0.0, -1.5 + y}}});
+        const double speed = -3.0 / (4.0 * height) * std::cos(pi * y / height) / std::sin(pi * y / height);
+        if (y == 1.5) { // midway: it stays put
+            Scene scene = channel;
+            VortexMotion motion;
+            motion.begin(scene);
+            play(scene, motion, 3.0, 180);
+            const Vec2 moved = *anchorPoint(scene.elements[2]);
+            r.error = std::max(r.error, length(moved));
+            ++r.samples;
+            r.comparisons.push_back({"Midway between two walls: distance moved", num(length(moved) < 1e-12 ? 0.0 : length(moved)), "0"});
+        } else {
+            compare(std::format("Velocity {} above the lower wall of a channel, H = 3, Γ = 3", num(y)), channel, 2, speed);
+        }
+    }
+    return finish(std::move(r));
+}
+
+// Three vortices that meet at the origin at t = 3√2, all their distances shrinking alike.
+Scene collapseScene() {
+    constexpr double s = std::numbers::sqrt2;
+    return freeScene({Vortex{.circulation = 2.0 * pi, .position = {-2.0 / 3.0, -s / 3.0}},
+                      Vortex{.circulation = 2.0 * pi, .position = {4.0 / 3.0, -s / 3.0}},
+                      Vortex{.circulation = -pi, .position = {4.0 / 3.0, -4.0 * s / 3.0}}});
+}
+
+VerificationResult freeCollapse() {
+    const Scene original = collapseScene();
+    const double end = 3.0 * std::sqrt(2.0);
+    VerificationResult r;
+    r.tolerance = 1e-5;
+    r.errorLabel = "max |side(t) / side(0) − √(1 − t/3√2)|";
+    Scene scene = original;
+    VortexMotion motion;
+    motion.begin(scene);
+    const auto side = [](const Scene& s, std::size_t i, std::size_t j) { return length(*anchorPoint(s.elements[i]) - *anchorPoint(s.elements[j])); };
+    constexpr int stops = 24;
+    for (int k = 1; k < stops; ++k) {
+        play(scene, motion, end / stops, 10);
+        const double exact = std::sqrt(1.0 - static_cast<double>(k) / stops);
+        for (std::size_t a = 0; a < 3; ++a) {
+            const std::size_t b = (a + 1) % 3;
+            const double share = side(scene, a, b) / side(original, a, b);
+            r.error = std::max(r.error, std::abs(share - exact));
+            ++r.samples;
+            if (k == stops / 2 && a == 0) r.comparisons.push_back({"Vortices 1 and 2, halfway: distance / starting distance", num(share), num(exact)});
+        }
+    }
+    play(scene, motion, 2.0 * end / stops, 20);
+    if (!motion.collision()) return unable("The three vortices did not collide.");
+    const double time = motion.time();
+    const Vec2 meeting = motion.collision()->position;
+    r.error = std::max({r.error, std::abs(time - end) / end, length(meeting)});
+    r.samples += 2;
+    r.comparisons.push_back({"Time of the collision", num(time), "3√2 = " + num(end)});
+    r.comparisons.push_back({"Where they meet: distance from the origin", num(length(meeting)), "0"});
+    r.comparisons.push_back({"Vortices in it", std::to_string(motion.collision()->elements.size()), "3"});
+    if (motion.collision()->elements.size() != 3) r.error = inf;
+    r.note = "The program calls it a collision when two of them are within 1/1000 of their starting distance.";
+    return finish(std::move(r));
+}
+
+Scene freeFourScene() {
+    return freeScene({Vortex{.circulation = 3.0, .position = {-1.2, 0.4}}, Vortex{.circulation = 2.0, .position = {0.9, 0.8}},
+                      Vortex{.circulation = -1.5, .position = {0.3, -1.1}}, Vortex{.circulation = 4.0, .position = {1.6, -0.6}}});
+}
+
+VerificationResult freeConserved() {
+    const Scene original = freeFourScene();
+    const Conserved before = conservedBy(everyVortex(original));
+    VerificationResult r;
+    r.tolerance = 1e-7;
+    r.errorLabel = "max change of a conserved quantity / its size";
+    Scene scene = original;
+    VortexMotion motion;
+    motion.begin(scene);
+    double travelled = 0.0;
+    Conserved now = before;
+    for (int k = 0; k < 200; ++k) {
+        const Vec2 last = *anchorPoint(scene.elements[0]);
+        play(scene, motion, 0.1, 5);
+        travelled += length(*anchorPoint(scene.elements[0]) - last);
+        now = conservedBy(everyVortex(scene));
+        r.error = std::max({r.error, length(now.centre - before.centre), std::abs(now.spread / before.spread - 1.0), std::abs(now.energy - before.energy) / 10.0});
+        r.samples += 3;
+    }
+    if (std::abs(motion.time() - 20.0) > 1e-9) return unable("The motion did not reach t = 20.");
+    r.comparisons = {{"Centre of vorticity ΣΓz / ΣΓ at t = 20", vec(now.centre), vec(before.centre)},
+                     {"ΣΓ|z|²", num(now.spread), num(before.spread)},
+                     {"ΣΣ Γi Γj ln r_ij (energy)", num(now.energy), num(before.energy)}};
+    r.note = std::format("Vortex 1 travelled {} on the way.", num(travelled));
+    return finish(std::move(r));
+}
+
+Scene patchScene() { return freeScene({VortexPatch{.circulation = 2.0 * pi, .position = {0.0, 0.0}, .radius = 1.2, .count = 1000}}); }
+
+VerificationResult patchFlow() {
+    const Scene original = patchScene();
+    const VortexPatch patch = std::get<VortexPatch>(original.elements[0]);
+    const FlowField field = modelOf(original).field;
+    const double radius = patch.radius;
+    const double core = patchCore(patch);
+    const double edge = patch.circulation / (2.0 * pi * radius);
+    VerificationResult r;
+    r.tolerance = 1e-2;
+    r.errorLabel = "max |V − V_exact| / V at the edge";
+    double outside = 0.0;
+    for (int j = 0; j < k_gridRows; ++j) {
+        for (int i = 0; i < k_gridColumns; ++i) {
+            const Vec2 p = k_view.min + Vec2{k_view.size().x * i / (k_gridColumns - 1), k_view.size().y * j / (k_gridRows - 1)};
+            const double d = length(p - patch.position);
+            if (std::abs(d - radius) < core) continue; // the edge is blurred over the cores
+            const Vec2 e = p - patch.position;
+            const Vec2 exact = d > radius ? exactVortex(patch.circulation, patch.position, p)
+                                          : Vec2{e.y, -e.x} * (patch.circulation / (2.0 * pi * radius * radius));
+            const double error = length(field.velocity(p) - exact) / edge;
+            r.error = std::max(r.error, error);
+            if (d > radius) outside = std::max(outside, error);
+            ++r.samples;
+        }
+    }
+    const Vec2 in{0.5 * radius, 0.0};
+    const Vec2 out{2.0 * radius, 0.0};
+    r.comparisons = {velocityAt(field, in, {0.0, -0.5 * edge}), velocityAt(field, out, {0.0, -0.5 * edge})};
+
+    // Free, it turns on the spot like a solid body: a quarter turn, clockwise.
+    Scene scene = original;
+    std::get<VortexPatch>(scene.elements[0]).count = 300;
+    const std::vector<Vec2> before = patchVortices(std::get<VortexPatch>(scene.elements[0]));
+    VortexMotion motion;
+    motion.begin(scene);
+    play(scene, motion, pi * pi * radius * radius / patch.circulation, 20);
+    const std::vector<Vec2> after = patchVortices(std::get<VortexPatch>(scene.elements[0]));
+    double angle = 0.0;
+    int counted = 0;
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        if (length(before[i]) > 0.6 * radius) continue;
+        angle += std::atan2(cross(before[i], after[i]), dot(before[i], after[i]));
+        ++counted;
+    }
+    angle /= counted;
+    r.error = std::max(r.error, std::abs(angle / (-0.5 * pi) - 1.0));
+    ++r.samples;
+    r.comparisons.push_back({"Turned after a quarter period π²R²/Γ", std::format("{:.2f}°", angle / deg), "−90°"});
+    r.note = std::format("{} grid nodes compared, all but those in the blurred edge, |r − R| < {}. Outside it the error is {}.",
+                         count(r.samples - 1), num(core), num(outside));
+    return finish(std::move(r));
+}
+
+Scene patchPairScene(double distance) {
+    return freeScene({VortexPatch{.circulation = 2.0 * pi, .position = {-0.5 * distance, 0.0}, .radius = 0.5, .count = 100},
+                      VortexPatch{.circulation = 2.0 * pi, .position = {0.5 * distance, 0.0}, .radius = 0.5, .count = 100}});
+}
+Scene patchMergeScene() { return patchPairScene(1.4); }
+
+VerificationResult patchMerge() {
+    const Scene original = patchMergeScene();
+    VerificationResult r;
+    r.tolerance = 1e-6;
+    r.errorLabel = "max change of a conserved quantity / its size";
+    const auto run = [&r](const Scene& start) {
+        const double distance = length(*anchorPoint(start.elements[1]) - *anchorPoint(start.elements[0]));
+        const Conserved before = conservedBy(everyVortex(start));
+        Scene scene = start;
+        VortexMotion motion;
+        motion.begin(scene);
+        double closest = distance;
+        // One and a half turns of two point vortices in their place.
+        const double time = 1.5 * pi * distance * distance;
+        for (int k = 0; k < 24; ++k) {
+            play(scene, motion, time / 24, 8);
+            closest = std::min(closest, length(*anchorPoint(scene.elements[1]) - *anchorPoint(scene.elements[0])));
+        }
+        if (std::abs(motion.time() / time - 1.0) > 1e-9) return inf; // did not get there
+        const Conserved now = conservedBy(everyVortex(scene));
+        r.error = std::max({r.error, length(now.centre - before.centre), std::abs(now.spread / before.spread - 1.0)});
+        r.samples += 2;
+        return closest / distance;
+    };
+    const double near = run(original);
+    const double far = run(patchPairScene(2.1));
+    // Merged: the centroids of what were two patches come together.
+    if (!(near < 0.5) || !(far > 0.95) || !std::isfinite(far)) r.error = inf;
+    r.comparisons = {{"Centres 2.8 R apart: closest / starting distance", num(near), "< 0.5 (merge)"},
+                     {"Centres 4.2 R apart: closest / starting distance", num(far), "≈ 1 (do not)"},
+                     {"Change of the centre of vorticity and ΣΓ|z|²", num(r.error), "0"}};
+    r.note = "Patches of 100 vortices each, for one and a half turns. The distance at which patches begin to merge, about 3.3 R, is known from "
+             "computations, not from a formula.";
+    return finish(std::move(r));
+}
+
 // --- The list -----------------------------------------------------------------------------
 
 constexpr const char* k_foundations = "Foundations";
@@ -3040,6 +3362,7 @@ constexpr const char* k_lines = "Streamlines and equipotentials";
 constexpr const char* k_tracers = "Particles and dye";
 constexpr const char* k_panels = "Panel methods";
 constexpr const char* k_thin = "Thin airfoils";
+constexpr const char* k_free = "Free vortices";
 
 const VerificationCheck k_checks[] = {
     {k_foundations, "Laplace's equation",
@@ -3336,6 +3659,37 @@ const VerificationCheck k_checks[] = {
      "An airfoil beside a source-panel circle, with a vortex and a wall: check v·n at every control point of both, the jump "
      "across the sheet, and that the airfoil's circulation changes with the others there.",
      thinWithBodyScene, thinBoundary},
+
+    {k_free, "Two free vortices",
+     "Each vortex drifts with the velocity of the others. Two keep their distance d and turn about their centre of vorticity "
+     "once in 4π²d²/(Γ₁ + Γ₂); with Γ₂ = −Γ₁ they travel straight on at Γ/2πd.",
+     "Play Γ = 5 and 2 for one full turn and compare both with the exact circles at 40 moments; then a pair Γ = ±4.",
+     freePairScene, freePair},
+    {k_free, "A free vortex and walls",
+     "A vortex at a distance a from a wall is carried along it by its image at Γ/4πa. In a channel of height H, at y above the "
+     "lower wall, all the images together give Γ cot(πy/H)/4H.",
+     "Play a vortex above a wall and at three heights in a channel, for 3 units of time, and compare how far it got.",
+     freeWallScene, freeWall},
+    {k_free, "Three vortices that collide",
+     "Three vortices with Γ₁Γ₂ + Γ₂Γ₃ + Γ₃Γ₁ = 0 and ΣΣ ΓiΓj r_ij² = 0 can meet in one point after a finite time T, every distance shrinking "
+     "as √(1 − t/T). For this triangle T = 3√2, at the origin.",
+     "Play Γ = 2π, 2π and −π and compare the triangle's sides at 23 moments, and the time and place of the collision.",
+     collapseScene, freeCollapse},
+    {k_free, "What free vortices conserve",
+     "Without walls or other elements, the centre of vorticity ΣΓz/ΣΓ, ΣΓ|z|² and the energy ΣΣ ΓiΓj ln r_ij never change, "
+     "however irregular the paths.",
+     "Play four different vortices, whose paths are irregular, up to t = 20 and follow the three.", freeFourScene, freeConserved},
+    {k_free, "Vortex patch",
+     "A round patch of even vorticity (Rankine's vortex) has the flow of a point vortex outside, V_θ = −Γ/2πr, and turns like a "
+     "solid body inside, V_θ = −Γr/2πR², once in 4π²R²/Γ.",
+     "Compare a patch of 1,000 small vortices with that at every node of the view, except within a core of its edge; then "
+     "let one of 300 turn for a quarter period.",
+     patchScene, patchFlow},
+    {k_free, "Merging patches",
+     "Two equal patches turning the same way merge if their centres are closer than about 3.3 R; farther apart they go on "
+     "circling. Either way the centre of vorticity and ΣΓ|z|² stay as they are.",
+     "Play one pair 2.8 R apart and one 4.2 R apart; follow the distance between their centres and what is conserved.",
+     patchMergeScene, patchMerge},
 };
 
 } // namespace

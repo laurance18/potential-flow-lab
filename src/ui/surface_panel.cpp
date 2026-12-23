@@ -400,7 +400,10 @@ std::optional<Vec2> SurfacePanel::draw(ImVec2 pos, ImVec2 size, const std::vecto
     }
     const float s = uiScale();
 
-    if (!model.steady) {
+    if (model.steady && model.rotational) {
+        ImGui::TextWrapped("No surface Cp with a vortex patch in the scene: Cp = 1 - |V|²/V∞² needs fluid that does not turn, and "
+                           "the fluid inside a patch does. Use a point vortex instead.");
+    } else if (!model.steady) {
         ImGui::TextWrapped("No surface Cp while the vortices are free to move: the flow is unsteady, and Cp = 1 - |V|²/V∞² "
                            "is Bernoulli's equation for a steady one. Switch View → Free vortices off, or pin the vortices.");
     } else if (!(model.freeStreamSpeed > 0.0)) {

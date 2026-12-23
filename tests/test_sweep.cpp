@@ -37,7 +37,7 @@ TEST_CASE("every element kind lists its parameters, and they read and write the 
         REQUIRE_FALSE(parameters.empty());
         for (const ElementParameter& p : parameters) {
             const double before = p.get(element);
-            const double step = p.kind == ParameterKind::Count ? 1.0 : 0.125; // counts are whole numbers
+            const double step = isWholeNumber(p.kind) ? 1.0 : 0.125; // counts are whole numbers
             p.set(element, before + step);
             CHECK(p.get(element) == doctest::Approx(before + step));
             p.set(element, before);

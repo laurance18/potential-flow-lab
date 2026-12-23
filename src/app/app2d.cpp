@@ -238,6 +238,8 @@ private:
     VortexMotion m_motion;
     bool m_motionPlaying = false;
     FlowModel m_model;
+    std::optional<FlowField> m_sampledField; // m_model.field with its vortex patches sampled over the view
+    const FlowField& drawField() const { return m_sampledField ? *m_sampledField : m_model.field; }
     std::vector<std::string> m_warnings;
     std::filesystem::path m_path;
     const ExampleScene* m_example = nullptr; // the built-in example shown, until the scene is saved
@@ -736,6 +738,7 @@ void App::sceneEdited(bool live) {
 
 void App::rebuildModel(bool live) {
     m_model = buildFlowModel(m_scene);
+    m_sampledField.reset();
     m_warnings = sceneWarnings(m_scene, m_model);
     m_streamlinesDirty = true;
     if (live) return;
@@ -898,7 +901,9 @@ void App::updateStreamlines() {
         return;
     }
 
-    m_referenceSpeed = typicalSpeed(m_model.field, view);
+    if (m_model.field.patches) m_sampledField = m_model.field.sampled(view.expanded(k_streamlineMargin));
+    const FlowField& field = drawField();
+    m_referenceSpeed = typicalSpeed(field, view);
     if (!m_motion.started() || !(m_animationSpeed > 0.0)) {
         m_animationSpeed = m_referenceSpeed;
         if (vorticesMove(m_scene)) {
@@ -927,14 +932,14 @@ void App::updateStreamlines() {
         settings.separation = separation;
         settings.singularRadius = k_singularRadiusPx * worldPerPixel;
         settings.arrowSpacing = m_scene.plot.arrowSpacingPx * uiScale() * worldPerPixel;
-        m_streamlines = computeStreamlines(m_model.field, settings, lineSeeds);
+        m_streamlines = computeStreamlines(field, settings, lineSeeds);
 
         if (m_scene.plot.showEquipotentials) {
             // Same spacing as the streamlines, so where the speed is typical the two families form
             // roughly square cells (a flow net).
             settings.orthogonal = true;
             settings.arrowSpacing = 0.0;
-            m_equipotentials = computeStreamlines(m_model.field, settings, equipotentialSeeds);
+            m_equipotentials = computeStreamlines(field, settings, equipotentialSeeds);
         }
         const double freeStream = m_model.pressureReference();
         const PressureScale pressure = freeStream > 0.0 ? pressureScale(m_referenceSpeed, freeStream) : PressureScale{};
@@ -946,7 +951,7 @@ void App::updateStreamlines() {
             const float cell = k_speedCellPx * uiScale();
             const int columns = static_cast<int>(std::ceil(m_plot.pixelSize.x / cell));
             const int rows = static_cast<int>(std::ceil(m_plot.pixelSize.y / cell));
-            m_contours.values = sampleSpeed(m_model.field, view, columns, rows, settings.singularRadius);
+            m_contours.values = sampleSpeed(field, view, columns, rows, settings.singularRadius);
             if (speed) {
                 m_contours.high = k_speedScaleFactor * m_referenceSpeed;
                 m_contours.bands = k_speedBands;
@@ -965,7 +970,7 @@ void App::updateStreamlines() {
             }
         }
         if (m_scene.plot.showStagnationPoints && m_referenceSpeed > 0.0) {
-            m_stagnationPoints = findStagnationPoints(m_model.field, view, m_referenceSpeed);
+            m_stagnationPoints = findStagnationPoints(field, view, m_referenceSpeed);
         }
     }
     traceDividingStreamlines();
@@ -984,7 +989,7 @@ void App::traceDividingStreamlines() {
     const double pixel = view.size().x / m_plot.pixelSize.x;
     std::vector<Vec2> followed;
     for (const Vec2 point : m_dividingPoints) {
-        const std::optional<Vec2> moved = followStagnationPoint(m_model.field, point, reach, m_referenceSpeed);
+        const std::optional<Vec2> moved = followStagnationPoint(drawField(), point, reach, m_referenceSpeed);
         if (!moved) continue;
         const bool known = std::ranges::any_of(followed, [&](Vec2 q) { return length(q - *moved) < pixel; });
         if (!known) followed.push_back(*moved);
@@ -993,7 +998,7 @@ void App::traceDividingStreamlines() {
 
     const Rect bounds = view.expanded(k_streamlineMargin);
     for (const Vec2 point : m_dividingPoints) {
-        StreamlineSet set = dividingStreamlines(m_model.field, point, m_stagnationPoints, bounds);
+        StreamlineSet set = dividingStreamlines(drawField(), point, m_stagnationPoints, bounds);
         std::ranges::move(set.lines, std::back_inserter(m_dividingLines.lines));
         m_dividingLines.arrows.insert(m_dividingLines.arrows.end(), set.arrows.begin(), set.arrows.end());
     }
@@ -1015,7 +1020,7 @@ void App::renderParticles(double dt) {
     settings.maxStepLength = view.size().x / 300.0;
     settings.maxAge = k_particleLifetime * timeScale;
 
-    const FlowField& field = m_model.field;
+    const FlowField& field = drawField();
     const double guard = view.size().x / 150.0;
     const auto valid = [&field, guard](Vec2 p) { return field.inDomain(p) && !field.nearSingularity(p, guard); };
     if (m_respawnParticles) {
@@ -1041,7 +1046,7 @@ void App::renderParticles(double dt) {
 
 void App::updateDye(double dt) {
     if (m_scene.rakes.empty() && m_dye.streaks().empty()) return;
-    const FlowField& field = m_model.field;
+    const FlowField& field = drawField();
     if (field.empty()) {
         m_dye.clear();
         return;
@@ -1131,8 +1136,8 @@ bool App::writeLinesCsv(const std::filesystem::path& path, std::string& error) c
 }
 
 bool App::writeSurfaceCsv(const std::filesystem::path& path, std::string& error) const {
-    if (!m_model.steady) {
-        error = "There is no surface Cp while vortices are free to move: the flow is unsteady.";
+    if (const char* reason = m_model.noPressureReason(); reason != nullptr && m_model.freeStreamSpeed > 0.0) {
+        error = reason;
         return false;
     }
     if (!(m_model.freeStreamSpeed > 0.0)) {

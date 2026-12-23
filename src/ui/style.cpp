@@ -104,6 +104,16 @@ void drawToolIcon(ImDrawList* dl, ImVec2 c, float size, ElementKind kind) {
         dl->AddCircleFilled(c, 0.2f * h, k_sourceColor);
         break;
     case ElementKind::Vortex: drawVortexGlyph(dl, c, 0.62f * h, true, k_vortexColor); break;
+    case ElementKind::VortexPatch: {
+        // A disc of small vortices in an arrow that turns.
+        constexpr int dots = 19;
+        for (int k = 0; k < dots; ++k) {
+            const float r = 0.45f * h * std::sqrt((static_cast<float>(k) + 0.5f) / dots);
+            dl->AddCircleFilled(c + polar(r, 2.39996f * static_cast<float>(k)), 0.055f * h + 0.4f * s, k_vortexColor);
+        }
+        drawVortexGlyph(dl, c, 0.72f * h, true, k_vortexColor);
+        break;
+    }
     case ElementKind::Doublet: drawDoubletGlyph(dl, c, 0.36f * h, ImVec2(1.0f, 0.0f), k_doubletColor); break;
     case ElementKind::Sector: {
         // 90-degree corner with two hyperbolic streamlines x y = const.

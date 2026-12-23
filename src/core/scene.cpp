@@ -26,9 +26,10 @@ bool coincide(Vec2 a, Vec2 b) {
 
 double distanceToWall(Vec2 p, const SymmetryWall& wall) { return std::abs(dot(p - wall.point, wall.normal())); }
 
-// The flow element of a scene element, or nullopt for a wall, a panel body or a thin airfoil.
+// The flow element of a scene element, or nullopt for a vortex patch, a wall, a panel body or a thin airfoil.
 std::optional<FlowElement> asFlowElement(const SceneElement& element) {
     return std::visit(Overloaded{
+                          [](const VortexPatch&) -> std::optional<FlowElement> { return std::nullopt; },
                           [](const SymmetryWall&) -> std::optional<FlowElement> { return std::nullopt; },
                           [](const PanelBody&) -> std::optional<FlowElement> { return std::nullopt; },
                           [](const ThinAirfoil&) -> std::optional<FlowElement> { return std::nullopt; },
@@ -99,6 +100,7 @@ const char* kindName(ElementKind kind) {
     case ElementKind::Uniform: return "Uniform flow";
     case ElementKind::SourceSink: return "Source / sink";
     case ElementKind::Vortex: return "Point vortex";
+    case ElementKind::VortexPatch: return "Vortex patch";
     case ElementKind::Doublet: return "Doublet";
     case ElementKind::Sector: return "Sector (wedge) flow";
     case ElementKind::Wall: return "Symmetry wall";
@@ -113,6 +115,7 @@ SceneElement defaultElement(ElementKind kind, Vec2 position) {
     case ElementKind::Uniform: return UniformFlow{.speed = 1.0, .angle = 0.0};
     case ElementKind::SourceSink: return SourceSink{.strength = 2.0 * pi, .position = position};
     case ElementKind::Vortex: return Vortex{.circulation = 2.0 * pi, .position = position};
+    case ElementKind::VortexPatch: return VortexPatch{.circulation = 2.0 * pi, .position = position, .radius = 0.5};
     case ElementKind::Doublet: return Doublet{.strength = 1.0, .position = position, .angle = 0.0};
     case ElementKind::Sector: return SectorFlow{.strength = 1.0, .vertex = position, .wall1 = 0.0, .wall2 = pi / 2.0};
     case ElementKind::Wall: return SymmetryWall{.point = position, .angle = 0.0};
@@ -132,6 +135,10 @@ std::string describe(const SceneElement& element) {
             },
             [](const Vortex& e) {
                 return std::format("Γ = {:.4g} at {}{}", e.circulation, formatPoint(e.position), e.pinned ? ", pinned" : "");
+            },
+            [](const VortexPatch& e) {
+                return std::format("Γ = {:.4g}, R = {:.4g} at {}, N = {}{}", e.circulation, e.radius, formatPoint(e.position),
+                                   e.count, e.pinned ? ", pinned" : "");
             },
             [](const Doublet& e) {
                 return std::format("μ = {:.4g} at {}, β = {:.4g}°", e.strength, formatPoint(e.position),
@@ -157,6 +164,7 @@ std::optional<std::string> sceneElementError(const SceneElement& element) {
         }
         return std::nullopt;
     }
+    if (const auto* patch = std::get_if<VortexPatch>(&element)) return vortexPatchError(*patch);
     if (const auto* body = std::get_if<PanelBody>(&element)) return panelBodyError(*body);
     if (const auto* airfoil = std::get_if<ThinAirfoil>(&element)) return thinAirfoilError(*airfoil);
     return validationError(*asFlowElement(element));
@@ -184,6 +192,7 @@ SceneElement movedTo(SceneElement element, Vec2 position) {
 }
 
 bool isFreeVortex(const SceneElement& element) {
+    if (const auto* patch = std::get_if<VortexPatch>(&element)) return !patch->pinned;
     const auto* vortex = std::get_if<Vortex>(&element);
     return vortex != nullptr && !vortex->pinned;
 }
@@ -201,6 +210,13 @@ std::optional<std::string> motionObstacle(const Scene& scene) {
 
 bool vorticesMove(const Scene& scene) { return scene.motion.freeVortices && !motionObstacle(scene); }
 
+const char* FlowModel::noPressureReason() const {
+    if (!steady) return "No Cp while vortices are free to move: the flow is unsteady.";
+    if (rotational) return "No Cp with a vortex patch: the fluid inside it turns.";
+    if (!(freeStreamSpeed > 0.0)) return "Cp needs a free stream: add a uniform flow.";
+    return nullptr;
+}
+
 FlowModel buildFlowModel(const Scene& scene, bool solvePanels) {
     FlowModel model;
     model.steady = !vorticesMove(scene);
@@ -209,6 +225,7 @@ FlowModel buildFlowModel(const Scene& scene, bool solvePanels) {
     std::vector<std::size_t> bodyElements;
     std::vector<ThinAirfoil> airfoils;
     std::vector<std::size_t> airfoilElements;
+    std::vector<CloudVortex> patchVortexList;
     for (std::size_t i = 0; i < scene.elements.size(); ++i) {
         const SceneElement& element = scene.elements[i];
         if (const auto* wall = std::get_if<SymmetryWall>(&element)) {
@@ -219,6 +236,11 @@ FlowModel buildFlowModel(const Scene& scene, bool solvePanels) {
         } else if (const auto* airfoil = std::get_if<ThinAirfoil>(&element)) {
             airfoils.push_back(*airfoil);
             airfoilElements.push_back(i);
+        } else if (const auto* patch = std::get_if<VortexPatch>(&element)) {
+            if (vortexPatchError(*patch)) continue;
+            for (const Vec2 p : patchVortices(*patch)) {
+                patchVortexList.push_back({.position = p, .circulation = patch->circulation / patch->count, .core = patchCore(*patch)});
+            }
         } else {
             flows.push_back(*asFlowElement(element));
         }
@@ -240,6 +262,12 @@ FlowModel buildFlowModel(const Scene& scene, bool solvePanels) {
     }
     model.field.rows = std::move(images.rows);
     model.field.elements.insert(model.field.elements.end(), model.images.begin(), model.images.end());
+    if (!patchVortexList.empty()) {
+        ImageGroup group = buildImageGroup(model.walls);
+        model.imagesExact = model.imagesExact && group.exact;
+        model.rotational = true;
+        model.field.patches = std::make_shared<const VortexCloud>(std::move(patchVortexList), std::move(group));
+    }
     model.freeStream = velocityFromW(freeStream);
     model.freeStreamSpeed = std::abs(freeStream);
     // Last, since the panels must cancel the normal flow of everything else, images included.
@@ -274,6 +302,8 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
             if (!thinAirfoilError(*airfoil)) airfoils.emplace_back(i + 1, sheetVertices(*airfoil));
         } else if (const auto* sector = std::get_if<SectorFlow>(&e)) {
             centres.push_back({i + 1, sector->vertex});
+        } else if (const auto* patch = std::get_if<VortexPatch>(&e)) {
+            centres.push_back({i + 1, patch->position});
         } else if (const std::optional<Vec2> point = singularPoint(*asFlowElement(e))) {
             centres.push_back({i + 1, *point});
         }
@@ -295,6 +325,13 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
             warnings.push_back(std::format("Element #{} lies on wall #{} and coincides with its own image "
                                            "(a vortex there is cancelled by it).",
                                            c.number, wallNumber));
+        }
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            const auto* patch = std::get_if<VortexPatch>(&elements[i]);
+            if (patch == nullptr || patch->deformed() || distanceToWall(patch->position, wall) >= patch->radius) continue;
+            warnings.push_back(std::format("Vortex patch #{} reaches across wall #{}, where it overlaps its own image and they "
+                                           "cancel.",
+                                           i + 1, wallNumber));
         }
     }
 
@@ -329,7 +366,7 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
     if (sectorCount > 1) {
         warnings.push_back("Several sector flows: the flow domain is the intersection of their wedges.");
     }
-    if (!model.field.rows.empty()) {
+    if (!model.field.rows.empty() || (model.field.patches && model.field.patches->images().period)) {
         const Vec2 normal = model.walls.front().normal();
         const auto offset = [&](Vec2 p) { return dot(p - model.walls.front().point, normal); };
         double low = 0.0;

@@ -10,6 +10,8 @@ add_library(pfl_core STATIC
     panel_expansion.hpp
     panel_method.hpp panel_method.cpp
     vortex_sheet.hpp vortex_sheet.cpp
+    vortex_cloud.hpp vortex_cloud.cpp
+    vortex_patch.hpp vortex_patch.cpp
     scene.hpp scene.cpp
     history.hpp history.cpp
     vortex_motion.hpp vortex_motion.cpp

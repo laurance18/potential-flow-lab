@@ -113,6 +113,7 @@ ImageSystem buildImageSystem(std::span<const FlowElement> elements, std::span<co
     for (const FlowElement& e : elements) {
         if (mirror(e, walls.front())) all.push_back(e);
     }
+    if (all.empty()) return result; // nothing to mirror
     if (const std::optional<Vec2> period = channelPeriod(walls)) {
         result.rows = channelRows(all, walls.front(), *period);
         return result;
@@ -140,6 +141,48 @@ ImageSystem buildImageSystem(std::span<const FlowElement> elements, std::span<co
     result.exact = frontier.empty() && all.size() < cap;
     result.images.assign(all.begin() + static_cast<std::ptrdiff_t>(originals), all.end());
     return result;
+}
+
+ImageGroup buildImageGroup(std::span<const SymmetryWall> walls) {
+    ImageGroup group;
+    if (walls.empty()) return group;
+    std::vector<Isometry> mirrors;
+    for (const SymmetryWall& wall : walls) {
+        const Complex turn = std::polar(1.0, 2.0 * wall.angle);
+        const Complex point = toComplex(wall.point);
+        mirrors.push_back({.turn = turn, .shift = point - turn * std::conj(point), .mirrored = true});
+    }
+    group.period = channelPeriod(walls);
+    if (group.period) {
+        group.images.push_back(mirrors.front());
+        return group;
+    }
+    const auto same = [](const Isometry& a, const Isometry& b) {
+        return a.mirrored == b.mirrored && std::abs(a.turn - b.turn) <= k_tolerance &&
+               std::abs(a.shift - b.shift) <= k_tolerance * (1.0 + std::abs(a.shift));
+    };
+    std::vector<Isometry> all = {Isometry{}};
+    std::size_t begin = 0; // of the last generation
+    for (int generation = 0; generation < k_maxGenerations && begin < all.size(); ++generation) {
+        const std::size_t end = all.size();
+        for (std::size_t i = begin; i < end; ++i) {
+            for (const Isometry& m : mirrors) {
+                // m after all[i]
+                const Isometry next{.turn = m.turn * std::conj(all[i].turn), .shift = m.turn * std::conj(all[i].shift) + m.shift,
+                                    .mirrored = !all[i].mirrored};
+                if (std::ranges::any_of(all, [&](const Isometry& known) { return same(known, next); })) continue;
+                if (all.size() > k_maxImagesPerElement) {
+                    group.exact = false;
+                    continue;
+                }
+                all.push_back(next);
+            }
+        }
+        begin = end;
+    }
+    if (begin < all.size()) group.exact = false;
+    group.images.assign(all.begin() + 1, all.end());
+    return group;
 }
 
 UniformFlow constrainToWalls(const UniformFlow& flow, std::span<const SymmetryWall> walls) {
