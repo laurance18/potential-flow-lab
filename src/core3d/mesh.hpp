@@ -58,6 +58,15 @@ void addBall(Mesh& mesh, Vec3 center, double radius, Color color);
 // Parts behind a wall are left out.
 void addBody(Mesh& mesh, const BodySurface& body, const FlowField& field, const std::function<Color(double)>& color);
 
+// A solid body, coloured by `color` of the speed, which changes evenly between the `velocities` at its control points.
+// Parts behind a wall or inside another body are left out.
+void addBody(Mesh& mesh, const SourcePanels& body, std::span<const Vec3> velocities, const FlowField& field,
+             const std::function<Color(double)>& color);
+
+// The edges of every `stride`-th row and column of its panels, just off the surface.
+void addBodyLines(std::vector<LineVertex>& lines, const SourcePanels& body, const FlowField& field, Color color, double offset,
+                  std::size_t stride = 1);
+
 // The panels of a wing, each in the `color` of its pressure difference (`deltaCp`, as in WingLoads; all
 // neutral if it is empty). Parts behind a wall are left out, here and below.
 void addWing(Mesh& mesh, const VortexLattice& lattice, std::span<const double> deltaCp, const FlowField& field,

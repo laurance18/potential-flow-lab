@@ -22,10 +22,11 @@ void ParticleSystem::step(const FlowField& field, double dt, const ParticleSetti
     parallelFor(m_particles.size(), k_grain, [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             Particle& p = m_particles[i];
-            p.speed = advect(p.position, dt, [&field](Vec3 q) { return field.velocity(q); }, settings.maxStepLength, k_maxSubsteps);
+            p.speed = advect(p.position, dt, [&field](Vec3 q) { return field.guidedVelocity(q); }, settings.maxStepLength, k_maxSubsteps);
             p.age += dt;
             // A NaN position is in no box.
-            m_expired[i] = !settings.box.contains(p.position) || p.age > settings.maxAge || !allowed(p.position, field, settings);
+            m_expired[i] = !settings.box.contains(p.position) || p.age > settings.maxAge || !field.follows(p.position) ||
+                           field.singularDistance(p.position) < settings.guard;
         }
     });
     // In order on this thread: there is only one random number generator.

@@ -248,7 +248,8 @@ VerificationResult checkRingBiotSavart() {
 Scene mixedScene() {
     Wing wing{.position = {0.5, 0.0, 0.0}, .span = 3.0, .rootChord = 1.0, .tipChord = 0.6, .sweep = 20.0 * deg, .incidence = 5.0 * deg, .chordPanels = 4, .spanPanels = 12};
     return sceneOf({UniformFlow{1.0, {10.0 * deg, 4.0 * deg}}, PointSource{1.5, {-2.0, 0.6, 0.8}}, PointDoublet{1.0, {-1.5, -1.0, -0.8}, {0.3, 0.2}},
-                    VortexLine{1.2, {0.0, 2.0, 1.5}, {0.2, 0.1}}, VortexRing{.circulation = 1.4, .position = {2.5, 1.0, -1.0}, .axis = {0.4, 0.6}, .radius = 0.5}, wing});
+                    VortexLine{1.2, {0.0, 2.0, 1.5}, {0.2, 0.1}}, VortexRing{.circulation = 1.4, .position = {2.5, 1.0, -1.0}, .axis = {0.4, 0.6}, .radius = 0.5}, wing,
+                    Body{.position = {-0.4, -2.3, 0.9}, .length = 1.4, .width = 0.6, .height = 0.5, .incidence = 8.0 * deg, .bank = 15.0 * deg, .heading = -12.0 * deg, .lengthPanels = 10, .roundPanels = 12}});
 }
 constexpr std::array k_probePoints = {Vec3{-3.0, 1.5, -1.0}, Vec3{-0.8, 0.4, 1.0}, Vec3{0.6, -0.9, -0.9}, Vec3{2.0, 0.3, 1.2}, Vec3{3.4, -1.8, 0.7}, Vec3{-2.6, -2.0, 2.0}};
 VerificationResult checkPotential() {
@@ -713,6 +714,100 @@ VerificationResult checkWakeDrag() {
     return finish(tally, k_wingTolerance, "relative difference of the two drags", std::move(comparisons), "The program finds the two sides in different ways: pressures on the wings, and the flow far behind them.");
 }
 
+// --- Solid bodies ----------------------------------------------------------------------------
+
+constexpr double k_spheroidAxis = 1.5;   // half the length ...
+constexpr double k_spheroidRadius = 0.5; // ... and width
+constexpr double k_spheroidAlpha = 15.0 * deg;
+
+Scene solidSphereScene() {
+    return sceneOf({UniformFlow{1.0, {20.0 * deg, 10.0 * deg}}, Body{.length = 2.0, .width = 2.0, .height = 2.0, .lengthPanels = 24, .roundPanels = 32}});
+}
+Scene spheroidScene() {
+    return sceneOf({UniformFlow{}, Body{.length = 2.0 * k_spheroidAxis, .width = 2.0 * k_spheroidRadius, .height = 2.0 * k_spheroidRadius, .incidence = k_spheroidAlpha, .lengthPanels = 24, .roundPanels = 32}});
+}
+
+// How much fluid a prolate spheroid drags with it when it moves along its axis (first) and across it, over the fluid it
+// displaces (Lamb, Art. 114).
+std::pair<double, double> addedMass() {
+    const double e = std::sqrt(1.0 - k_spheroidRadius * k_spheroidRadius / (k_spheroidAxis * k_spheroidAxis));
+    const double logarithm = std::log((1.0 + e) / (1.0 - e));
+    const double along = 2.0 * (1.0 - e * e) / (e * e * e) * (0.5 * logarithm - e);
+    const double across = 1.0 / (e * e) - (1.0 - e * e) / (2.0 * e * e * e) * logarithm;
+    return {along / (2.0 - along), across / (2.0 - across)};
+}
+
+// Cp at the control points against 1 - |w - (w . n) n|^2, with the exact normal n(p).
+template <typename Exact, typename Normal>
+VerificationResult compareSurface(const FlowModel& model, const Exact& w, const Normal& normal, double lowest) {
+    const std::vector<SourcePanel>& panels = model.field.bodies.at(0).panels;
+    const BodyLoads& loads = model.bodyLoads.at(0);
+    double sum = 0.0;
+    double worst = 0.0;
+    std::vector<Comparison> comparisons;
+    for (std::size_t i = 0; i < panels.size(); ++i) {
+        const Vec3 n = normal(panels[i].centre);
+        const double exact = 1.0 - lengthSquared(w - n * dot(w, n));
+        const double program = 1.0 - lengthSquared(loads.velocities[i]);
+        sum += (program - exact) * (program - exact);
+        worst = std::max(worst, std::abs(program - exact));
+        if (i % 193 == 100) comparisons.push_back({std::format("Cp at {}", vec(panels[i].centre)), num(program), num(exact)});
+    }
+    comparisons.push_back({"Lowest Cp", num(1.0 - loads.maxSpeed * loads.maxSpeed), num(lowest)});
+    Tally tally{.worst = std::sqrt(sum / static_cast<double>(panels.size())), .samples = static_cast<int>(panels.size())};
+    return finish(tally, 0.02, "root mean square error of Cp", std::move(comparisons),
+                  std::format("The {} flat panels lie a little inside the true surface. The largest error, {:.3f}, is where they are the most uneven.", panels.size(), worst));
+}
+VerificationResult checkSolidSphere() {
+    const FlowModel model = buildFlowModel(solidSphereScene());
+    return compareSurface(model, model.field.freeStream * 1.5, [](Vec3 p) { return normalized(p); }, -1.25);
+}
+VerificationResult checkSpheroid() {
+    const FlowModel model = buildFlowModel(spheroidScene());
+    const Body& body = model.bodies.at(0);
+    const auto [along, across] = addedMass();
+    const Vec3 x = body.lengthAxis();
+    const Vec3 z = body.heightAxis();
+    const Vec3 w = x * ((1.0 + along) * std::cos(k_spheroidAlpha)) + z * ((1.0 + across) * std::sin(k_spheroidAlpha));
+    const auto normal = [&](Vec3 p) {
+        const double s = dot(p, x);
+        return normalized(x * (s / (k_spheroidAxis * k_spheroidAxis)) + (p - x * s) / (k_spheroidRadius * k_spheroidRadius));
+    };
+    // The surface has points where its normal is at right angles to w: there the speed is all of |w|.
+    return compareSurface(model, w, normal, 1.0 - lengthSquared(w));
+}
+VerificationResult checkMunk() {
+    const BodyLoads loads = buildFlowModel(spheroidScene()).bodyLoads.at(0);
+    const auto [along, across] = addedMass();
+    const double exact = 2.0 / 3.0 * std::sin(2.0 * k_spheroidAlpha) * (across - along);
+    Tally tally;
+    tally.add(loads.moment, exact, exact);
+    tally.add(loads.lift);
+    tally.add(loads.drag);
+    tally.add(loads.sideForce);
+    return finish(tally, 0.01, "relative error of C_m, and |C_L|, |C_D|, |C_Y|",
+                  {{"C_m", num(loads.moment), num(exact)}, {"C_L", num(loads.lift), "0"}, {"C_D", num(loads.drag), "0"}, {"C_Y", num(loads.sideForce), "0"}},
+                  "C_m > 0 lifts the nose further: a long body in a stream is unstable without a tail.");
+}
+Scene bodyLeakScene() {
+    return sceneOf({UniformFlow{}, Wing{.position = {0.0, 0.0, 0.9}, .span = 4.0, .incidence = 5.0 * deg, .chordPanels = 5, .spanPanels = 16},
+                    Body{.position = {0.3, 0.2, 0.0}, .incidence = 6.0 * deg, .heading = 5.0 * deg}, PointSource{1.0, {-2.0, 0.5, -0.4}}, SymmetryPlane{{0.0, 0.0, -1.0}, k_up}});
+}
+VerificationResult checkBodyLeakage() {
+    const FlowModel model = buildFlowModel(bodyLeakScene());
+    Tally tally;
+    double body = 0.0;
+    double wing = 0.0;
+    for (const SourcePanel& panel : model.field.bodies.at(0).panels) body = std::max(body, std::abs(dot(model.field.velocity(panel.centre), panel.normal)));
+    const VortexLattice& lattice = model.field.wings.at(0);
+    for (std::size_t i = 0; i < lattice.controlPoints.size(); ++i) wing = std::max(wing, std::abs(dot(model.field.velocity(lattice.controlPoints[i]), lattice.normals[i])));
+    tally.add(body);
+    tally.add(wing);
+    tally.samples = static_cast<int>(model.field.bodies[0].panels.size() + lattice.controlPoints.size());
+    return finish(tally, 1e-11, "max |V·n| / V∞ at the control points", {{"Largest |V·n| on the body", num(body), "0"}, {"Largest |V·n| on the wing", num(wing), "0"}},
+                  "Every strength is found together: each surface feels the others and all the images in the wall.");
+}
+
 VerificationResult checkTurned() {
     const Scene scene = mixedScene();
     constexpr double turn = 50.0 * deg;
@@ -729,6 +824,7 @@ VerificationResult checkTurned() {
         if (auto* line = std::get_if<VortexLine>(&element)) turnElement(line->position, line->axis.azimuth);
         if (auto* ring = std::get_if<VortexRing>(&element)) turnElement(ring->position, ring->axis.azimuth);
         if (auto* wing = std::get_if<Wing>(&element)) turnElement(wing->position, wing->heading);
+        if (auto* body = std::get_if<Body>(&element)) turnElement(body->position, body->heading);
     }
     const FlowModel a = buildFlowModel(scene);
     const FlowModel b = buildFlowModel(other);
@@ -766,13 +862,17 @@ constexpr std::array k_checks = {
     VerificationCheck{"Walls", "Source above the ground", "On the ground V = Λr / (2π (r² + h²)^(3/2)), away from the point below the source.", "The velocity at 246 points of the ground.", wallScene, checkSourceAtWall},
     VerificationCheck{"Walls", "Vortex above the ground", "The flow is that of the vortex and of one turning the other way as far below the ground.", "The velocity on a grid across the region.", vortexWallScene, checkVortexAtWall},
     VerificationCheck{"Walls", "Two walls at right angles", "The flow is that of the source and its three images.", "The velocity on a grid across the region.", cornerScene, checkCorner},
-    VerificationCheck{"Walls", "Nothing crosses a wall", "V·n = 0 all over a wall.", "Add a slanted wall to a stream, source, doublet, vortex ring and wing.", leakScene, checkWallLeakage},
+    VerificationCheck{"Walls", "Nothing crosses a wall", "V·n = 0 all over a wall.", "Add a slanted wall to a stream, source, doublet, vortex ring, wing and body.", leakScene, checkWallLeakage},
     VerificationCheck{"Wings", "Nothing crosses a wing", "V·n = 0 on the wing, at the control point of every panel.", "A swept, tapered, twisted and cambered wing with a tail, above the ground.", wingLeakScene, checkWingLeakage},
     VerificationCheck{"Wings", "Circulation round a section", "∮V·dl round a section of the wing is its circulation Γ.", "Integrate the program's velocity round four sections.", circulationScene, checkCirculation},
     VerificationCheck{"Wings", "Very long wing: thin-airfoil theory", "Far from the tips c_l = 2π sin α for a flat section, and 2πA₀ + πA₁ for a cambered one, with C_m = (π/4)(A₂ − A₁) about the quarter chord.", "A wing of aspect ratio 1000.", longWingScene, checkLongWing},
     VerificationCheck{"Wings", "Lift slope of short wings", "Accurate solutions of lifting-surface theory for flat rectangular wings: 1.4602 for aspect ratio 1 and 2.4744 for 2.", "The lift at an incidence of 0.01 rad.", squareWingScene, checkLiftSlope},
     VerificationCheck{"Wings", "Elliptical wing: the least drag", "C_Di = C_L² / (π AR), the least a flat wing can have for its lift and span.", "An elliptical wing of span 8 at 5°.", ellipticalScene, checkElliptical},
     VerificationCheck{"Wings", "Drag in the wake", "The induced drag of all the wings is the energy left in their wakes, whatever they do to each other.", "Compare the drag from the panels with that from the wake, for one wing behind another.", tandemScene, checkWakeDrag},
+    VerificationCheck{"Solid bodies", "Sphere made of panels", "On a sphere V = 1.5 (V∞ − (V∞·n) n), so Cp = 1 − (9/4) sin² θ, down to −1.25.", "Cp at the control point of each of 768 source panels.", solidSphereScene, checkSolidSphere},
+    VerificationCheck{"Solid bodies", "Ellipsoid at an angle", "On an ellipsoid V = w − (w·n) n, with a constant w = Σ (1 + k_i) V∞,i along its axes; k_i is its added mass (Lamb).", "Cp at the control points of an ellipsoid three times as long as wide, at 15°.", spheroidScene, checkSpheroid},
+    VerificationCheck{"Solid bodies", "A stream turns a long body", "There is no force on a body alone in a stream (d'Alembert), but Munk's moment: C_m = ⅔ sin 2α (k₂ − k₁).", "The loads on the same ellipsoid.", spheroidScene, checkMunk},
+    VerificationCheck{"Solid bodies", "Nothing crosses a body", "V·n = 0 at the control point of every panel, of the body and of the wing beside it.", "A body below a wing, above the ground and behind a source.", bodyLeakScene, checkBodyLeakage},
     VerificationCheck{"Symmetry", "Turning the scene turns the flow", "Nothing depends on which way the axes point.", "Turn a scene with every kind of element by 50° about z.", mixedScene, checkTurned},
 };
 

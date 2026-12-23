@@ -123,6 +123,31 @@ bool drawWingFields(Wing& wing, const FlowModel& model, double moveSpeed) {
     return changed;
 }
 
+bool drawBodyFields(Body& body, const FlowModel& model, double moveSpeed) {
+    const double lengthSpeed = 0.01;
+    bool changed = dragNumber("Length", body.length, lengthSpeed, "From nose to tail", 0.01, 1e4);
+    changed |= dragNumber("Width", body.width, lengthSpeed, "From its left to its right side. Length = width = height makes a sphere", 0.01, 1e4);
+    changed |= dragNumber("Height", body.height, lengthSpeed, "From its lower to its upper side", 0.01, 1e4);
+    changed |= dragDegrees("Incidence [°]", body.incidence, -90.0, 90.0, "Angle of its length, nose up. In a horizontal stream it is the angle of attack α");
+    changed |= dragPoint(body.position, moveSpeed, "centre");
+    if (ImGui::TreeNode("Attitude and panels")) {
+        changed |= dragDegrees("Bank [°]", body.bank, -180.0, 180.0, "Turns the body about its length: right side down");
+        changed |= dragDegrees("Heading [°]", body.heading, -360.0, 360.0, "Turns the body seen from above, counter-clockwise, as the azimuth of a stream");
+        changed |= dragCount("Length panels", body.lengthPanels, k_minBodyPanels, k_maxLengthPanels, 1, "Rows of source panels from the nose to the tail");
+        changed |= dragCount("Round panels", body.roundPanels, k_minBodyPanels, k_maxRoundPanels, 4, "Source panels in each row");
+        ImGui::TreePop();
+    }
+    std::string text = std::format("Volume {:.4g}, frontal area S = {:.4g}, {} panels.", body.volume(), body.frontalArea(), body.lengthPanels * body.roundPanels);
+    if (model.freeStreamSpeed > 0.0) {
+        const double alpha = angleOfAttack(body, model.field.freeStream) * k_degrees;
+        text += std::format(" Angle of attack α = {:.4g}°.", std::abs(alpha) < 1e-9 ? 0.0 : alpha); // not a rounding error
+    } else {
+        text += " Cp needs a uniform flow.";
+    }
+    note(text);
+    return changed;
+}
+
 bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed) {
     const double stream = model.freeStreamSpeed;
     if (auto* uniform = std::get_if<UniformFlow>(&element)) {
@@ -188,6 +213,7 @@ bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed)
         return changed;
     }
     if (auto* wing = std::get_if<Wing>(&element)) return drawWingFields(*wing, model, moveSpeed);
+    if (auto* body = std::get_if<Body>(&element)) return drawBodyFields(*body, model, moveSpeed);
     auto& wall = std::get<SymmetryPlane>(element);
     bool changed = dragPoint(wall.point, moveSpeed, "point on the wall");
     changed |= dragDirection(wall.normal, "wall's normal");
@@ -203,14 +229,16 @@ bool drawFields(SceneElement& element, const FlowModel& model, double moveSpeed)
 
 void drawBodies(std::span<const BodySurface> bodies, const FlowModel& model) {
     ImGui::SeparatorText("Bodies");
-    if (bodies.empty()) {
+    const std::vector<BodyLoads>& solid = model.bodyLoads;
+    const bool stream = model.freeStreamSpeed > 0.0;
+    if (bodies.empty() && (solid.empty() || !stream)) {
         note(model.freeStreamSpeed > 0.0 ? "None: no dividing stream surface was found in the region shown."
                                          : "Bodies need a uniform flow.");
         return;
     }
     // A lone doublet along the stream is a sphere, with an exact answer to compare with.
     const bool sphere = bodies.size() == 1 && bodies[0].closed && model.field.sources.empty() && model.field.lines.empty() &&
-                        model.field.rings.empty() && model.field.wings.empty() && model.field.doublets.size() == 1 &&
+                        model.field.rings.empty() && model.field.wings.empty() && solid.empty() && model.field.doublets.size() == 1 &&
                         dot(model.field.doublets[0].axis.unit(), normalized(model.field.freeStream)) > 1.0 - 1e-9;
     if (!ImGui::BeginTable("##bodies", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) return;
     ImGui::TableSetupColumn("Body");
@@ -226,10 +254,41 @@ void drawBodies(std::span<const BodySurface> bodies, const FlowModel& model) {
         ImGui::TableNextColumn();
         ImGui::Text("%.4f", 1.0 - ratio * ratio);
     };
+    for (const BodyLoads& b : solid) row(std::format("#{} (solid)", b.element + 1), b.maxSpeed / model.freeStreamSpeed);
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         row(std::format("{} ({})", i + 1, bodies[i].closed ? "closed" : "open"), bodies[i].maxSpeed / model.freeStreamSpeed);
     }
     if (sphere) row("exact sphere", 1.5);
+    ImGui::EndTable();
+    if (solid.empty()) return;
+
+    if (!ImGui::BeginTable("##forces", 5, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) return;
+    const auto heading = [](const char* label, const char* help) {
+        ImGui::TableNextColumn();
+        ImGui::TableHeader(label);
+        ImGui::SetItemTooltip("%s", help);
+    };
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    heading("Solid", "The number of the element");
+    heading("α", "Angle of attack of the body's length");
+    heading("C_L", "Force at right angles to the stream and the body's width, over ½ρV∞²S with the frontal area S.\n0 for a body alone in the stream (d'Alembert); "
+                   "walls, wings and other elements push it.");
+    heading("C_D", "Force along the stream, likewise. There is no friction and no wake, so it is only the pull of the others.");
+    heading("C_m", "Pitching moment about the centre, over ½ρV∞²S times the length; > 0 nose up. A long body\nat an angle is turned broadside on, even alone.");
+    for (const BodyLoads& b : solid) {
+        ImGui::TableNextRow();
+        const auto cell = [](const std::string& text) {
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(text.c_str());
+        };
+        // Rounding errors are 0, not -0.0000.
+        const auto number = [&cell](double value) { cell(std::format("{:.4f}", std::abs(value) < 5e-5 ? 0.0 : value)); };
+        cell(std::format("#{}", b.element + 1));
+        cell(std::format("{:.2f}°", b.alpha * k_degrees + 0.0));
+        number(b.lift);
+        number(b.drag);
+        number(b.moment);
+    }
     ImGui::EndTable();
 }
 
@@ -267,7 +326,8 @@ void drawWings(const FlowModel& model) {
         }
         ImGui::EndTable();
     }
-    const bool alone = wings.size() == 1 && model.field.wings.size() == 1 && !model.field.singular();
+    const bool others = model.field.singular() || !model.bodies.empty();
+    const bool alone = wings.size() == 1 && model.field.wings.size() == 1 && !others;
     if (alone && wings[0].inducedDrag > 0.0) {
         note(std::format("Span efficiency e = C_L² / (π AR C_Di) = {:.4f}; 1 is the best a flat wing can do, with an elliptical lift "
                          "distribution.", wings[0].spanEfficiency()));
@@ -276,7 +336,7 @@ void drawWings(const FlowModel& model) {
         for (const WingLoads& w : wings) sum += w.inducedDrag * w.shape.area();
         std::string text = std::format("Induced drag of all of them, D / ½ρV∞² = {:.5f}", sum);
         // Bodies pull on the wings too, and that is not in the wake.
-        if (!model.field.singular()) text += std::format("; from their wakes alone {:.5f}", model.wakeDragArea);
+        if (!others) text += std::format("; from their wakes alone {:.5f}", model.wakeDragArea);
         note(text + ".");
     }
 
@@ -526,6 +586,18 @@ void drawRingIcon(ImDrawList* dl, ImVec2 c, float size) {
     drawArrowHead(dl, tip, ImVec2(1.0f, 0.0f), 0.32f * h, k_vortexColor);
 }
 
+// A body in a stream that parts round it.
+void drawBodyIcon(ImDrawList* dl, ImVec2 c, float size) {
+    const float s = uiScale();
+    const float h = 0.5f * size;
+    dl->AddEllipseFilled(c, ImVec2(0.62f * h, 0.3f * h), fadeColor(k_solidBodyColor, 0.45f));
+    dl->AddEllipse(c, ImVec2(0.62f * h, 0.3f * h), k_solidBodyColor, 0.0f, 0, 1.8f * s);
+    for (const float side : {-1.0f, 1.0f}) {
+        dl->AddBezierCubic(c + ImVec2(-0.95f * h, side * 0.35f * h), c + ImVec2(-0.4f * h, side * 0.75f * h), c + ImVec2(0.4f * h, side * 0.75f * h),
+                           c + ImVec2(0.95f * h, side * 0.35f * h), k_uniformColor, 1.4f * s);
+    }
+}
+
 ToolbarResult3D drawElementToolbar(ImVec2 pos, ImVec2 size) {
     ToolbarResult3D chosen;
     const float s = uiScale();
@@ -555,6 +627,7 @@ ToolbarResult3D drawElementToolbar(ImVec2 pos, ImVec2 size) {
         if (ImGui::InvisibleButton("##add", ImVec2(button, button))) chosen.element = kind;
         const ImVec2 centre = buttonBackground();
         if (kind == ElementKind::Wing) drawWingIcon(dl, centre, 0.78f * button);
+        else if (kind == ElementKind::Body) drawBodyIcon(dl, centre, 0.78f * button);
         else if (kind == ElementKind::VortexRing) drawRingIcon(dl, centre, 0.78f * button);
         else drawToolIcon(dl, centre, 0.78f * button, icon);
         ImGui::SetItemTooltip("Add: %s", kindName(kind));
@@ -638,7 +711,7 @@ ElementsPanelResult drawElementsPanel(ImVec2 pos, ImVec2 size, Scene& scene, con
         ImGui::PopID();
         ImGui::PopID();
     }
-    const bool onlyWings = wings && !model.field.singular();
+    const bool onlyWings = wings && !model.field.singular() && model.bodies.empty();
     if (!scene.elements.empty() && !onlyWings) drawBodies(bodies, model);
     ImGui::EndChild();
     if (wings) {
@@ -681,10 +754,10 @@ void drawStatusLine(ImVec2 pos, ImVec2 size, const StatusLine& status) {
         ImGui::Text("Walls: max |v·n| / |V| = %.1e", *status.wallLeakage);
         ImGui::SetItemTooltip("The flow through the walls, sampled across each of them: 0 for an exact wall.");
     }
-    if (status.wingLeakage) {
+    if (status.panelLeakage) {
         separator();
-        ImGui::Text("Wings: max |v·n| / V∞ = %.1e", *status.wingLeakage);
-        ImGui::SetItemTooltip("The flow through the wings at the control points of their panels: 0 but for rounding.");
+        ImGui::Text("Panels: max |v·n| / V∞ = %.1e", *status.panelLeakage);
+        ImGui::SetItemTooltip("The flow through the wings and solid bodies at the control points of their panels: 0 but for rounding.");
     }
     if (!status.warnings.empty()) {
         separator();

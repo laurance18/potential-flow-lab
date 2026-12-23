@@ -64,6 +64,17 @@ constexpr std::array k_wing = {
     coordinate<Wing, &Wing::position, &Vec3::y>("y₀"),
     coordinate<Wing, &Wing::position, &Vec3::z>("z₀"),
 };
+constexpr std::array k_body = {
+    field<Body, &Body::incidence>("Incidence", ParameterKind::Angle),
+    field<Body, &Body::length>("Length", ParameterKind::Length),
+    field<Body, &Body::width>("Width", ParameterKind::Length),
+    field<Body, &Body::height>("Height", ParameterKind::Length),
+    field<Body, &Body::bank>("Bank", ParameterKind::Angle),
+    field<Body, &Body::heading>("Heading", ParameterKind::Angle),
+    coordinate<Body, &Body::position, &Vec3::x>("x₀"),
+    coordinate<Body, &Body::position, &Vec3::y>("y₀"),
+    coordinate<Body, &Body::position, &Vec3::z>("z₀"),
+};
 constexpr std::array k_vortexLine = {
     field<VortexLine, &VortexLine::circulation>("Circulation Γ", ParameterKind::Strength),
     coordinate<VortexLine, &VortexLine::position, &Vec3::x>("x₀"),
@@ -91,6 +102,7 @@ std::span<const ElementParameter> elementParameters(ElementKind kind) {
     case ElementKind::Doublet: return k_doublet;
     case ElementKind::Wall: return k_wall;
     case ElementKind::Wing: return k_wing;
+    case ElementKind::Body: return k_body;
     case ElementKind::VortexLine: return k_vortexLine;
     case ElementKind::VortexRing: return k_vortexRing;
     }

@@ -3,6 +3,7 @@
 #include "core/linear_solve.hpp"
 #include "core3d/flow_field.hpp"
 #include "core3d/panel_method.hpp"
+#include "core3d/surface_solver.hpp"
 
 #include <doctest/doctest.h>
 
@@ -25,7 +26,7 @@ constexpr double k_pi = std::numbers::pi;
 SourcePanel onePanel(bool triangle) {
     SurfaceGrid grid{.rows = 1, .columns = 1, .nodes = {{0.1, 0.0, 0.0}, {0.0, 1.1, 0.2}, {1.3, 0.2, 0.3}, {0.9, 0.8, 0.42}}};
     if (triangle) grid.nodes[1] = grid.nodes[0];
-    return makeSourcePanels(grid, 0).panels.front();
+    return makeSourcePanels(grid, 0, 0).panels.front();
 }
 
 // The panel cut into small parallelograms and trapezia with a point source in each: n * n of them.
@@ -46,8 +47,9 @@ void eachPiece(const SourcePanel& panel, int n, const Add& add) {
 
 // Solved alone in the flow `others`.
 SourcePanels solved(const SurfaceGrid& grid, const std::function<Vec3(Vec3)>& others) {
-    std::vector<SourcePanels> surfaces = {makeSourcePanels(grid, 0)};
-    solveSourcePanels(surfaces, 1, others);
+    std::vector<SourcePanels> surfaces = {makeSourcePanels(grid, 0, 0)};
+    std::vector<VortexLattice> wings;
+    solveSurfaces(wings, 0, surfaces, 1, others);
     return surfaces.front();
 }
 
@@ -154,7 +156,7 @@ TEST_CASE("3D panel: half of its flow leaves on each side, and the control point
 
 TEST_CASE("3D panels: a closed surface faces outwards and knows its inside") {
     const Vec3 centre{0.4, -0.3, 0.2};
-    const SourcePanels body = makeSourcePanels(ellipsoidGrid(centre, {2.0, 0.6, 0.9}, 18, 24), 0);
+    const SourcePanels body = makeSourcePanels(ellipsoidGrid(centre, {2.0, 0.6, 0.9}, 18, 24), 0, 0);
     for (const SourcePanel& panel : body.panels) CHECK(dot(panel.normal, panel.centre - centre) > 0.0);
     CHECK(body.contains(centre));
     CHECK(body.contains(centre + Vec3{1.9, 0.0, 0.0}));
@@ -162,6 +164,18 @@ TEST_CASE("3D panels: a closed surface faces outwards and knows its inside") {
     CHECK_FALSE(body.contains(centre + Vec3{0.0, 0.0, 0.92}));
     CHECK_FALSE(body.contains(centre + Vec3{1.6, 0.5, 0.6})); // in the box round it
     CHECK_FALSE(body.contains(centre + Vec3{5.0, 0.0, 0.0}));
+    // The surface is seen from behind all round from inside, and as much from the front as from behind outside.
+    for (const Vec3 d : {Vec3{0.3, 0.2, -0.4}, Vec3{1.6, 0.5, 0.6}, Vec3{-1.97, 0.0, 0.1}, Vec3{0.0, 0.595, 0.0}, Vec3{0.5, 0.0, 0.95}}) {
+        double angle = 0.0;
+        for (const SourcePanel& panel : body.panels) angle += panel.solidAngle(centre + d);
+        CHECK(angle == Approx(body.contains(centre + d) ? -4.0 * k_pi : 0.0));
+        CHECK(body.clearance(centre + d) < 2.5); // never more than the true distance to the centre
+    }
+    const auto through = body.crossing(centre - Vec3{5.0, 0.0, 0.0}, {1.0, 0.0, 0.0});
+    REQUIRE(through.has_value());
+    CHECK(through->first == Approx(3.0).epsilon(1e-3));
+    CHECK(through->second == Approx(7.0).epsilon(1e-3));
+    CHECK_FALSE(body.crossing(centre + Vec3{0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}).has_value());
 }
 
 TEST_CASE("3D panels: a sphere has no flow through it, Cp down to -1.25 and no force") {
@@ -243,11 +257,12 @@ TEST_CASE("3D panels: a body, its mirror image and a source beside them") {
     const Vec3 n = wall.normal.unit();
     const Vec3 stream = Vec3{1.0, 0.0, 0.0} - n * n.x;
     const auto others = [&](Vec3 p) { return stream + velocity(source, p) + velocity(image, p); };
-    std::vector<SourcePanels> surfaces = {makeSourcePanels(ellipsoidGrid({0.2, 0.1, 0.3}, {1.0, 0.5, 0.4}, 10, 14), 0),
-                                          makeSourcePanels(ellipsoidGrid({0.5, 1.6, 0.4}, {0.6, 0.6, 0.6}, 8, 12), 1)};
+    std::vector<SourcePanels> surfaces = {makeSourcePanels(ellipsoidGrid({0.2, 0.1, 0.3}, {1.0, 0.5, 0.4}, 10, 14), 0, 0),
+                                          makeSourcePanels(ellipsoidGrid({0.5, 1.6, 0.4}, {0.6, 0.6, 0.6}, 8, 12), 1, 1)};
     surfaces.push_back(mirrored(surfaces[0], wall));
     surfaces.push_back(mirrored(surfaces[1], wall));
-    solveSourcePanels(surfaces, 2, others);
+    std::vector<VortexLattice> wings;
+    solveSurfaces(wings, 0, surfaces, 2, others);
     const auto flow = [&](Vec3 p) {
         Vec3 v = others(p);
         for (const SourcePanels& s : surfaces) v += s.velocity(p);
@@ -273,11 +288,14 @@ TEST_CASE("Iterative solution of a linear system") {
         for (std::size_t j = 0; j < n; ++j) a[i * n + j] = (i == j ? 0.5 : 0.0) + 0.01 * std::sin(3.0 * static_cast<double>(i) + 7.0 * static_cast<double>(j * j));
         b[i] = std::cos(static_cast<double>(i));
     }
+    const auto iterated = [](const std::vector<double>& matrix, const std::vector<double>& right) {
+        return pfl::solveIteratively([&matrix](const std::vector<double>& x) { return pfl::multiply(matrix, x); }, right);
+    };
     const std::vector<double> direct = pfl::solveDense(a, b, 1);
-    const std::vector<double> x = pfl::solveIteratively(a, b);
+    const std::vector<double> x = iterated(a, b);
     REQUIRE(x.size() == n);
     for (std::size_t i = 0; i < n; ++i) CHECK(x[i] == Approx(direct[i]).epsilon(1e-10));
-    CHECK(pfl::solveIteratively(a, std::vector<double>(n, 0.0)) == std::vector<double>(n, 0.0));
-    CHECK(pfl::solveIteratively(std::vector<double>(n * n, 0.0), b).empty()); // no solution
-    CHECK(pfl::solveIteratively({2.0}, {3.0}) == std::vector<double>{1.5});
+    CHECK(iterated(a, std::vector<double>(n, 0.0)) == std::vector<double>(n, 0.0));
+    CHECK(iterated(std::vector<double>(n * n, 0.0), b).empty()); // no solution
+    CHECK(iterated({2.0}, {3.0}) == std::vector<double>{1.5});
 }

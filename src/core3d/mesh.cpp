@@ -185,6 +185,59 @@ void addBody(Mesh& mesh, const BodySurface& body, const FlowField& field, const 
     }
 }
 
+void addBody(Mesh& mesh, const SourcePanels& body, std::span<const Vec3> velocities, const FlowField& field,
+             const std::function<Color(double)>& color) {
+    // At each node, the average of the panels that meet there. The nodes of a pole are all the same point.
+    const SurfaceGrid& g = body.grid;
+    struct Node {
+        Vec3 normal;
+        Vec3 velocity;
+        double count = 0.0;
+    };
+    std::vector<Node> nodes((g.rows + 1) * g.columns);
+    const auto shared = [&g](std::size_t i, std::size_t j) { return i * g.columns + (i == 0 || i == g.rows ? 0 : j % g.columns); };
+    for (std::size_t i = 0; i < g.rows; ++i) {
+        for (std::size_t j = 0; j < g.columns; ++j) {
+            const std::size_t panel = g.panel(i, j);
+            for (const std::size_t k : {shared(i, j), shared(i + 1, j), shared(i + 1, j + 1), shared(i, j + 1)}) {
+                nodes[k].normal += body.panels[panel].normal;
+                nodes[k].velocity += velocities[panel];
+                nodes[k].count += 1.0;
+            }
+        }
+    }
+    const double tolerance = 1e-6 * body.panelSize;
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (std::size_t i = 0; i <= g.rows; ++i) {
+        for (std::size_t j = 0; j < g.columns; ++j) {
+            const Node& n = nodes[shared(i, j)];
+            addVertex(mesh, g.nodes[g.node(i, j)], normalized(n.normal), color(length(n.velocity) / n.count));
+        }
+    }
+    for (std::size_t i = 0; i < g.rows; ++i) {
+        for (std::size_t j = 0; j < g.columns; ++j) {
+            if (!field.inDomain(body.panels[g.panel(i, j)].centre, tolerance)) continue;
+            const auto at = [&](std::size_t row, std::size_t column) { return base + static_cast<std::uint32_t>(row * g.columns + column % g.columns); };
+            if (i > 0) addTriangle(mesh, at(i, j), at(i + 1, j + 1), at(i, j + 1));
+            if (i + 1 < g.rows) addTriangle(mesh, at(i, j), at(i + 1, j), at(i + 1, j + 1));
+        }
+    }
+}
+
+void addBodyLines(std::vector<LineVertex>& lines, const SourcePanels& body, const FlowField& field, Color color, double offset, std::size_t stride) {
+    const SurfaceGrid& g = body.grid;
+    for (std::size_t i = 0; i < g.rows; ++i) {
+        for (std::size_t j = 0; j < g.columns; ++j) {
+            const SourcePanel& panel = body.panels[g.panel(i, j)];
+            if (!field.inDomain(panel.centre, 1e-6 * body.panelSize)) continue;
+            const Vec3 off = panel.normal * offset;
+            const Vec3 corner = g.nodes[g.node(i, j)] + off;
+            if (i > 0 && i % stride == 0) addLine(lines, corner, g.nodes[g.node(i, j + 1)] + off, color);
+            if (j % stride == 0) addLine(lines, corner, g.nodes[g.node(i + 1, j)] + off, color);
+        }
+    }
+}
+
 void addWing(Mesh& mesh, const VortexLattice& lattice, std::span<const double> deltaCp, const FlowField& field,
              const std::function<Color(double)>& color) {
     // Smooth normals: the sum of those of the panels round each corner.

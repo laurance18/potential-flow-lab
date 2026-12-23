@@ -535,7 +535,8 @@ TEST_CASE("3D: every element with a place can be moved, and turned if it has a d
         moveTo(element, to);
         if (kind == ElementKind::Uniform) CHECK(element == SceneElement{UniformFlow{}});
         else CHECK(anchorPoint(element) == to);
-        CHECK((elementDirection(element) != nullptr) == (kind != ElementKind::Uniform && kind != ElementKind::Source && kind != ElementKind::Wing));
+        CHECK((elementDirection(element) != nullptr) == (kind != ElementKind::Uniform && kind != ElementKind::Source && kind != ElementKind::Wing &&
+                                                       kind != ElementKind::Body));
     }
 }
 

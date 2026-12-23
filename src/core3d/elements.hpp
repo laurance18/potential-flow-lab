@@ -20,7 +20,8 @@
 // inside the ring. The ring's velocity takes the complete elliptic integrals K and E (Lamb, Art. 161).
 //
 // A wing has no formula of its own: it is a lifting surface whose vortices are solved for together with
-// the rest of the flow (vortex_lattice.hpp). Here is only its shape.
+// the rest of the flow (vortex_lattice.hpp). Here is only its shape. So is that of a solid body, whose surface
+// carries sources (panel_method.hpp).
 //
 // The axes are right-handed with z up. Pure math, no graphics.
 #pragma once
@@ -126,6 +127,35 @@ struct Wing {
 // The angle of attack of the root chord in `stream`, seen along the span: in (-pi, pi].
 double angleOfAttack(const Wing& wing, Vec3 stream);
 
+inline constexpr int k_minBodyPanels = 8;
+inline constexpr int k_maxLengthPanels = 40;
+inline constexpr int k_maxRoundPanels = 48;
+
+// A solid body: an ellipsoid. In its own axes x runs back along its length, y to the right and z up, as a wing's.
+struct Body {
+    Vec3 position; // its centre
+    double length = 2.4;
+    double width = 0.8;
+    double height = 0.8;
+    double incidence = 0.0; // the attitude, as a wing's
+    double bank = 0.0;
+    double heading = 0.0;
+    int lengthPanels = 16; // from the nose to the tail
+    int roundPanels = 24;  // round it (a multiple of 4, so that they are the same on its left and right, above and below)
+
+    double volume() const { return std::numbers::pi / 6.0 * length * width * height; }
+    double frontalArea() const { return std::numbers::pi / 4.0 * width * height; } // seen along its length
+    Vec3 turned(Vec3 v) const; // a vector in its own axes, in space
+    Vec3 lengthAxis() const { return turned({1.0, 0.0, 0.0}); }
+    Vec3 widthAxis() const { return turned({0.0, 1.0, 0.0}); }
+    Vec3 heightAxis() const { return turned({0.0, 0.0, 1.0}); }
+
+    friend bool operator==(const Body&, const Body&) = default;
+};
+
+// The angle between its length and `stream`, seen along its width: > 0 nose up.
+double angleOfAttack(const Body& body, Vec3 stream);
+
 struct VortexLine {
     double circulation = 1.0; // Gamma, right-handed about the axis
     Vec3 position;            // any point of the line
@@ -143,13 +173,13 @@ struct VortexRing {
     friend bool operator==(const VortexRing&, const VortexRing&) = default;
 };
 
-using SceneElement = std::variant<UniformFlow, PointSource, PointDoublet, SymmetryPlane, Wing, VortexLine, VortexRing>;
+using SceneElement = std::variant<UniformFlow, PointSource, PointDoublet, SymmetryPlane, Wing, Body, VortexLine, VortexRing>;
 
 // One per SceneElement alternative, in the same order.
-enum class ElementKind { Uniform, Source, Doublet, Wall, Wing, VortexLine, VortexRing };
-inline constexpr std::array<ElementKind, 7> k_elementKinds = {
+enum class ElementKind { Uniform, Source, Doublet, Wall, Wing, Body, VortexLine, VortexRing };
+inline constexpr std::array<ElementKind, 8> k_elementKinds = {
     ElementKind::Uniform, ElementKind::Source, ElementKind::Doublet, ElementKind::Wall,
-    ElementKind::Wing, ElementKind::VortexLine, ElementKind::VortexRing};
+    ElementKind::Wing, ElementKind::Body, ElementKind::VortexLine, ElementKind::VortexRing};
 
 inline ElementKind kindOf(const SceneElement& element) { return static_cast<ElementKind>(element.index()); }
 const char* kindName(ElementKind kind);

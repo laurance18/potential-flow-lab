@@ -15,7 +15,7 @@ namespace pfl::flow3d {
 namespace {
 
 constexpr double k_step = 1.0 / 400.0;        // largest step, relative to the box's diagonal
-constexpr double k_longStep = 1.0 / 100.0;    // ... far from a wing
+constexpr double k_longStep = 1.0 / 100.0;    // ... far from a wing or a solid body
 constexpr double k_nearStep = 0.06;           // ... and relative to the distance to a singular point
 constexpr double k_singularGuard = 1.0 / 400.0; // lines end this close to a singular point (box diagonals)
 constexpr double k_closedLoop = 1e-3;         // a line this close to its start, in steps, is a loop
@@ -44,7 +44,7 @@ struct TraceLimits {
 // One RK4 step of length `h` along (h > 0) or against (h < 0) the flow. nullopt where it stops.
 std::optional<Vec3> advance(const FlowField& field, Vec3 p, double h, double stopped) {
     const auto direction = [&](Vec3 q) -> std::optional<Vec3> {
-        const Vec3 v = field.velocity(q);
+        const Vec3 v = field.guidedVelocity(q);
         const double speed = length(v);
         if (!(speed > stopped) || !std::isfinite(speed)) return std::nullopt;
         return v / speed;
@@ -64,8 +64,8 @@ std::optional<Vec3> advance(const FlowField& field, Vec3 p, double h, double sto
 
 double stepLength(const FlowField& field, Vec3 p, double diagonal) {
     const double near = k_nearStep * field.singularDistance(p);
-    // Every step past a wing costs its whole lattice, so they grow with the distance to it.
-    if (!field.wings.empty()) return std::min({k_longStep * diagonal, field.wingStep(p), near});
+    // Every step past a wing or body costs all its panels, so they grow with the distance to it.
+    if (!field.wings.empty() || !field.bodies.empty()) return std::min({k_longStep * diagonal, field.surfaceStep(p), near});
     return std::min(k_step * diagonal, near);
 }
 
@@ -81,7 +81,7 @@ std::vector<Vec3> trace(const FlowField& field, Vec3 start, double sign, const T
     while (travelled < k_maxLength * limits.diagonal) {
         const double h = stepLength(field, p, limits.diagonal);
         const std::optional<Vec3> next = advance(field, p, sign * h, k_stoppedSpeed * limits.referenceSpeed);
-        if (!next || !isFinite(*next) || !field.inDomain(*next, wallTolerance)) break;
+        if (!next || !isFinite(*next) || !field.follows(*next, wallTolerance)) break;
         // A line round a vortex can be a closed loop. A step that passes the start is retaken so as to end beside it.
         if (const double ahead = dot(start - p, *next - p) / h; travelled > 2.0 * h && ahead > 0.0 && ahead <= h && length(start - p) < 1.5 * h) {
             const std::optional<Vec3> beside = advance(field, p, sign * ahead, 0.0);
@@ -119,7 +119,7 @@ Streamline through(const FlowField& field, Vec3 seed, const TraceLimits& limits)
     line.points.push_back(seed);
     std::ranges::copy(onwards, std::back_inserter(line.points));
     line.speeds.reserve(line.points.size());
-    for (const Vec3 p : line.points) line.speeds.push_back(length(field.velocity(p)));
+    for (const Vec3 p : line.points) line.speeds.push_back(length(field.guidedVelocity(p)));
     return line;
 }
 
@@ -431,7 +431,7 @@ std::vector<BodySurface> findBodies(const FlowField& field, std::span<const Stag
 
     std::vector<BodySurface> bodies;
     for (const StagnationPoint& nose : points) {
-        if (!(nose.gradient.values[0] < 0.0 && nose.gradient.values[1] > 0.0)) continue;
+        if (nose.body || !(nose.gradient.values[0] < 0.0 && nose.gradient.values[1] > 0.0)) continue;
         // The flow runs into the point from both sides, the stream outside and the body's own flow inside.
         const Vec3 inwards = nose.gradient.vectors[0];
         const Vec3 upstream = dot(inwards, field.freeStream) > 0.0 ? -inwards : inwards;

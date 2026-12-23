@@ -1,5 +1,7 @@
 #include "core3d/scene.hpp"
 
+#include "core3d/surface_solver.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,7 +19,8 @@ namespace {
 constexpr double k_tolerance = 1e-9;
 constexpr int k_maxGenerations = 24;
 constexpr std::size_t k_maxImagesPerElement = 48;
-constexpr std::size_t k_maxImagesPerWing = 8; // each costs as much as the wing itself
+constexpr std::size_t k_maxImagesPerWing = 8; // each costs as much as the wing itself, or the body
+constexpr double k_thinnest = 1.5; // panels: the smallest side of a body without a warning
 constexpr double k_stallAngle = 12.0 * std::numbers::pi / 180.0;
 
 bool close(double a, double b) { return std::abs(a - b) <= k_tolerance * (1.0 + std::max(std::abs(a), std::abs(b))); }
@@ -85,6 +88,8 @@ Vec3 alongWalls(Vec3 stream, std::span<const SymmetryPlane> walls) {
 
 bool same(const VortexLattice& a, const VortexLattice& b) { return a.wing == b.wing && coincide(a, b, 1e-6 * a.panelSize); }
 VortexLattice mirror(const VortexLattice& lattice, const SymmetryPlane& wall) { return mirrored(lattice, wall); }
+bool same(const SourcePanels& a, const SourcePanels& b) { return a.body == b.body && coincide(a, b, 1e-6 * a.panelSize); }
+SourcePanels mirror(const SourcePanels& panels, const SymmetryPlane& wall) { return mirrored(panels, wall); }
 
 // Every distinct mirror image of `elements`, generation by generation until no new ones appear or there
 // are `most` of each. Sets `exact` to false in the second case.
@@ -117,21 +122,26 @@ Vec3 reflect(Vec3 p, const SymmetryPlane& wall) { return p - wall.normal.unit() 
 
 namespace {
 
-// Solves for the wings in the flow of everything else.
-void addWings(const Scene& scene, FlowModel& model) {
+// Solves for the wings and the solid bodies in the flow of everything else.
+void addSurfaces(const Scene& scene, FlowModel& model) {
     std::vector<VortexLattice> lattices;
+    std::vector<SourcePanels> bodies;
     for (std::size_t i = 0; i < scene.elements.size(); ++i) {
         if (const auto* wing = std::get_if<Wing>(&scene.elements[i])) {
             lattices.push_back(makeLattice(*wing, i, lattices.size(), model.field.freeStream));
         }
+        if (const auto* body = std::get_if<Body>(&scene.elements[i])) bodies.push_back(makeSourcePanels(bodyGrid(*body), i, bodies.size()));
     }
-    std::vector<VortexLattice> images = buildImages(lattices, model.field.walls, k_maxImagesPerWing, model.imagesExact);
-    std::ranges::move(images, std::back_inserter(lattices));
-    solveLattices(lattices, model.wings.size(), [&model](Vec3 p) { return model.field.velocity(p); });
+    std::ranges::move(buildImages(lattices, model.field.walls, k_maxImagesPerWing, model.imagesExact), std::back_inserter(lattices));
+    std::ranges::move(buildImages(bodies, model.field.walls, k_maxImagesPerWing, model.imagesExact), std::back_inserter(bodies));
+    solveSurfaces(lattices, model.wings.size(), bodies, model.bodies.size(), [&model](Vec3 p) { return model.field.velocity(p); });
     model.field.wings = std::move(lattices);
+    model.field.bodies = std::move(bodies);
     model.wingLoads = wingLoads(model.wings, model.field);
     model.wakeDragArea = wakeDragArea(model.field);
-    model.wingLeakage = wingLeakage(model.field);
+    model.bodyLoads = bodyLoads(model.bodies, model.field);
+    model.panelLeakage = wingLeakage(model.field);
+    for (const BodyLoads& loads : model.bodyLoads) model.panelLeakage = std::max(model.panelLeakage, loads.leakage);
 }
 
 // Which sides of the wall the wing is on: the smallest and largest distance of its corners.
@@ -183,6 +193,73 @@ void addWingWarnings(const Scene& scene, const FlowModel& model, std::size_t i, 
     if (outside) warnings.push_back(std::format("Wing #{} reaches out of the region shown (View → Region shown).", i + 1));
 }
 
+// Notes about solid body `i` (0-based) of the scene.
+void addBodyWarnings(const Scene& scene, const FlowModel& model, std::size_t i, std::vector<std::string>& warnings) {
+    const Body& body = std::get<Body>(scene.elements[i]);
+    const auto found = std::ranges::find(model.field.bodies, i, &SourcePanels::element); // itself, before its images
+    if (found == model.field.bodies.end()) return;
+    const SourcePanels& panels = *found;
+    if (std::min({body.length, body.width, body.height}) < k_thinnest * panels.panelSize) {
+        warnings.push_back(std::format("Body #{} is thin for its panels, so its pressures are rough. Give it more of them, or use a wing.", i + 1));
+    }
+    const double tolerance = 1e-9 * (body.length + body.width + body.height);
+    for (std::size_t j = 0; j < scene.elements.size(); ++j) {
+        const SceneElement& other = scene.elements[j];
+        if (const auto* wall = std::get_if<SymmetryPlane>(&other)) {
+            double low = std::numeric_limits<double>::infinity();
+            double high = -low;
+            for (const Vec3 p : panels.grid.nodes) {
+                low = std::min(low, wall->distance(p));
+                high = std::max(high, wall->distance(p));
+            }
+            if (high <= tolerance) {
+                warnings.push_back(std::format("Body #{} is behind wall #{}, outside the flow. Only its image is in the fluid; turn the "
+                                               "wall's normal round to swap the sides.", i + 1, j + 1));
+            } else if (low < -tolerance && !same(panels, mirrored(panels, *wall))) {
+                warnings.push_back(std::format("Body #{} goes through wall #{} and overlaps its own image there. Put its centre on the wall "
+                                               "and line it up, or move it clear.", i + 1, j + 1));
+            }
+        } else if (std::holds_alternative<Wing>(other)) {
+            const auto lattice = std::ranges::find(model.field.wings, j, &VortexLattice::element);
+            if (lattice == model.field.wings.end()) continue;
+            if (std::ranges::any_of(lattice->corners, [&](Vec3 p) { return panels.contains(p); })) {
+                warnings.push_back(std::format("Wing #{} goes into body #{}. Its vortices inside the body still act, so the loads near the "
+                                               "body are not right.", j + 1, i + 1));
+                continue;
+            }
+            const bool hit = std::ranges::any_of(lattice->corners.end() - static_cast<std::ptrdiff_t>(lattice->columns + 1), lattice->corners.end(), [&](Vec3 p) {
+                const auto crossing = panels.crossing(p, lattice->wake);
+                return crossing && crossing->second > 0.0;
+            });
+            if (hit) {
+                warnings.push_back(std::format("The wake of wing #{} runs straight into body #{}; a real one would go round it. The "
+                                               "pressures on the body are rough there.", j + 1, i + 1));
+            }
+        } else if (const auto* second = std::get_if<Body>(&other)) {
+            const auto theirs = std::ranges::find(model.field.bodies, j, &SourcePanels::element);
+            const auto into = [](const SourcePanels& a, const SourcePanels& b) {
+                return std::ranges::any_of(a.grid.nodes, [&b](Vec3 p) { return b.contains(p); });
+            };
+            if (j > i && theirs != model.field.bodies.end() && (into(panels, *theirs) || into(*theirs, panels) || panels.contains(second->position))) {
+                warnings.push_back(std::format("Bodies #{} and #{} overlap. Their flow means nothing where they do.", i + 1, j + 1));
+            }
+        } else if (const std::optional<Vec3> p = anchorPoint(other); p && panels.contains(*p)) {
+            const ElementKind kind = kindOf(other);
+            if (kind == ElementKind::Source || kind == ElementKind::Doublet) {
+                warnings.push_back(std::format("Element #{} is inside body #{}, whose sources cancel its flow outside.", j + 1, i + 1));
+            } else {
+                warnings.push_back(std::format("Element #{} goes through body #{}, so the forces on the body are not right.", j + 1, i + 1));
+            }
+        }
+    }
+    const auto inFluid = [&](Vec3 p) {
+        return std::ranges::all_of(model.field.walls, [&](const SymmetryPlane& wall) { return wall.distance(p) >= -tolerance; });
+    };
+    if (std::ranges::any_of(panels.grid.nodes, [&](Vec3 p) { return inFluid(p) && !scene.view.box.contains(p); })) {
+        warnings.push_back(std::format("Body #{} reaches out of the region shown (View → Region shown).", i + 1));
+    }
+}
+
 // Notes about vortex `i` (0-based) of the scene.
 void addVortexWarnings(const Scene& scene, std::size_t i, std::vector<std::string>& warnings) {
     const SceneElement& element = scene.elements[i];
@@ -228,6 +305,7 @@ FlowModel buildFlowModel(const Scene& scene) {
         if (const auto* uniform = std::get_if<UniformFlow>(&element)) model.field.freeStream += uniform->velocity();
         else if (const auto* wall = std::get_if<SymmetryPlane>(&element)) model.field.walls.push_back(*wall);
         else if (const auto* wing = std::get_if<Wing>(&element)) model.wings.push_back(*wing);
+        else if (const auto* body = std::get_if<Body>(&element)) model.bodies.push_back(*body);
         else centred.push_back(element);
     }
     if (!model.field.walls.empty()) {
@@ -243,8 +321,18 @@ FlowModel buildFlowModel(const Scene& scene) {
         }
     }
     model.freeStreamSpeed = length(model.field.freeStream);
-    if (!model.wings.empty()) addWings(scene, model);
+    if (!model.wings.empty() || !model.bodies.empty()) addSurfaces(scene, model);
     return model;
+}
+
+std::vector<StagnationPoint> stagnationPoints(const FlowModel& model, const Box3& box, double referenceSpeed) {
+    std::vector<StagnationPoint> points = findStagnationPoints(model.field, box, referenceSpeed);
+    for (std::size_t b = 0; b < model.bodyLoads.size(); ++b) {
+        for (const Vec3 p : model.bodyLoads[b].stagnationPoints) {
+            if (box.contains(p) && model.field.inDomain(p, 1e-6 * box.diagonal())) points.push_back({.position = p, .gradient = {}, .body = b});
+        }
+    }
+    return points;
 }
 
 std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& model) {
@@ -255,6 +343,7 @@ std::vector<std::string> sceneWarnings(const Scene& scene, const FlowModel& mode
         if (const auto* uniform = std::get_if<UniformFlow>(&elements[i])) stream += uniform->velocity();
         const ElementKind kind = kindOf(elements[i]);
         if (kind == ElementKind::Wing) addWingWarnings(scene, model, i, warnings);
+        if (kind == ElementKind::Body) addBodyWarnings(scene, model, i, warnings);
         if (kind == ElementKind::VortexLine || kind == ElementKind::VortexRing) addVortexWarnings(scene, i, warnings);
         if (kind != ElementKind::Source && kind != ElementKind::Doublet) continue;
         const Vec3 p = *anchorPoint(elements[i]);

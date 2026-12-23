@@ -101,6 +101,15 @@ std::string surfaceCsv(const FlowModel& model, std::span<const BodySurface> bodi
             finishRow(out, {p.x, p.y, p.z, body.speeds[i], cpAt(model, body.speeds[i]), k_nan});
         }
     }
+    for (std::size_t b = 0; b < model.bodyLoads.size(); ++b) {
+        const SourcePanels& body = model.field.bodies[b];
+        for (std::size_t i = 0; i < body.panels.size(); ++i) {
+            const Vec3 p = body.panels[i].centre;
+            const double speed = length(model.bodyLoads[b].velocities[i]);
+            std::format_to(std::back_inserter(out), "solid,{},{},{},", body.element + 1, i / body.grid.columns + 1, i % body.grid.columns + 1);
+            finishRow(out, {p.x, p.y, p.z, speed, cpAt(model, speed), k_nan});
+        }
+    }
     for (std::size_t w = 0; w < model.wingLoads.size(); ++w) {
         const VortexLattice& lattice = model.field.wings[w];
         for (std::size_t i = 0; i < lattice.controlPoints.size(); ++i) {
@@ -137,8 +146,10 @@ std::string sweepCsv(std::span<const SweepSample> samples) {
         }
         for (std::size_t i = 0; i < sample.bodies.size(); ++i) {
             const SweepBody& b = sample.bodies[i];
-            start("body", i + 1);
-            finishRow(out, {k_nan, k_nan, k_nan, k_nan, k_nan, k_nan, b.closed ? 1.0 : 0.0, b.maxSpeed, b.lowestCp, b.front.x, b.front.y, b.front.z,
+            const bool solid = b.element.has_value();
+            const auto load = [solid](double value) { return solid ? value : k_nan; };
+            start(solid ? "solid" : "body", solid ? *b.element + 1 : i + 1);
+            finishRow(out, {load(b.loads.alpha * k_degrees), load(b.loads.lift), load(b.loads.drag), load(b.loads.moment), load(b.loads.sideForce), k_nan, b.closed ? 1.0 : 0.0, b.maxSpeed, b.lowestCp, b.front.x, b.front.y, b.front.z,
                             b.rear.x, b.rear.y, b.rear.z});
         }
         for (std::size_t i = 0; i < sample.stagnationPoints.size(); ++i) {

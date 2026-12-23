@@ -46,6 +46,9 @@ struct SliceGrid {
 
 // Samples the velocity on a grid with `nodes` nodes along its longer side.
 SliceGrid sampleSlice(const FlowField& field, const Box3& box, const SliceSettings& settings, int nodes);
+// The same for drawing: nodes just inside a solid body get the velocity on its surface, so that the picture runs up to
+// it instead of ending in steps before it. The body hides what is too much.
+SliceGrid closedAtBodies(SliceGrid grid, const FlowField& field);
 
 // The value of |V - from| that all but `share` of the nodes stay below: a scale that a singular point does not
 // spoil. 0 without any nodes in the fluid.

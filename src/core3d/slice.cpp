@@ -49,6 +49,36 @@ SliceGrid sampleSlice(const FlowField& field, const Box3& box, const SliceSettin
     return grid;
 }
 
+SliceGrid closedAtBodies(SliceGrid grid, const FlowField& field) {
+    if (field.bodies.empty()) return grid;
+    const std::vector<Vec3> known = grid.velocities;
+    parallelFor(grid.rows, 2, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t row = begin; row < end; ++row) {
+            for (std::size_t column = 0; column < grid.columns; ++column) {
+                Vec3& v = grid.velocities[grid.node(column, row)];
+                if (isFinite(v)) continue;
+                bool beside = false;
+                for (std::size_t r = row > 0 ? row - 1 : 0; r <= std::min(row + 1, grid.rows - 1); ++r) {
+                    for (std::size_t c = column > 0 ? column - 1 : 0; c <= std::min(column + 1, grid.columns - 1); ++c) {
+                        beside = beside || isFinite(known[grid.node(c, r)]);
+                    }
+                }
+                if (!beside) continue;
+                const Vec3 p = grid.point(column, row);
+                for (const SourcePanels& body : field.bodies) {
+                    const SourcePanels::Nearest near = body.nearest(p);
+                    if (!(near.height < 0.0)) continue;
+                    const Vec3 onSurface = p - near.normal * near.height;
+                    const Vec3 there = field.velocity(onSurface);
+                    v = there - near.normal * dot(there, near.normal);
+                    break;
+                }
+            }
+        }
+    });
+    return grid;
+}
+
 double highSpeed(const SliceGrid& grid, double share, Vec3 from) {
     std::vector<double> speeds;
     speeds.reserve(grid.velocities.size());

@@ -27,6 +27,16 @@ std::string directionText(Direction d) {
 constexpr double k_nearAxis = 1e-3; // of a ring: closer to it, relative to the distance from the ring, a series is used
 constexpr double k_maxWingAngle = 75.001 / k_degrees; // of sweep and dihedral
 
+// Turns v by a bank (right side down) and then a heading (counter-clockwise from above).
+Vec3 bankedAndHeaded(Vec3 v, double bank, double heading) {
+    const double cb = std::cos(bank);
+    const double sb = std::sin(bank);
+    v = {v.x, cb * v.y + sb * v.z, cb * v.z - sb * v.y};
+    const double ch = std::cos(heading);
+    const double sh = std::sin(heading);
+    return {ch * v.x - sh * v.y, sh * v.x + ch * v.y, v.z};
+}
+
 bool finite(Direction d) { return std::isfinite(d.azimuth) && std::isfinite(d.elevation); }
 
 } // namespace
@@ -45,6 +55,7 @@ const char* kindName(ElementKind kind) {
     case ElementKind::Doublet: return "Doublet";
     case ElementKind::Wall: return "Symmetry wall";
     case ElementKind::Wing: return "Wing";
+    case ElementKind::Body: return "Body";
     case ElementKind::VortexLine: return "Vortex line";
     case ElementKind::VortexRing: return "Vortex ring";
     }
@@ -59,6 +70,7 @@ SceneElement defaultElement(ElementKind kind, Vec3 position) {
         return PointDoublet{.strength = sphereDoubletStrength(1.0, 1.0), .position = position, .axis = {}};
     case ElementKind::Wall: return SymmetryPlane{.point = position - Vec3{0.0, 0.0, 1.5}};
     case ElementKind::Wing: return Wing{.position = position};
+    case ElementKind::Body: return Body{.position = position};
     case ElementKind::VortexLine: return VortexLine{.circulation = 2.0, .position = position, .axis = {}};
     case ElementKind::VortexRing: return VortexRing{.circulation = 4.0, .position = position, .axis = {}, .radius = 1.0};
     }
@@ -88,6 +100,10 @@ std::string describe(const SceneElement& element) {
                 return std::format("{}span {:.4g}, area {:.4g}, aspect ratio {:.4g}, {}{}, incidence {:.4g}° at {}",
                                    e.planform == Planform::Elliptical ? "elliptical, " : "", e.span, e.area(), e.aspectRatio(), section,
                                    e.nacaCamber < 0 ? " upside down" : "", e.incidence * k_degrees + 0.0, pointText(e.position));
+            },
+            [](const Body& e) {
+                return std::format("ellipsoid {:.4g} long, {:.4g} wide and {:.4g} high, incidence {:.4g}° at {}", e.length, e.width, e.height,
+                                   e.incidence * k_degrees + 0.0, pointText(e.position));
             },
         },
         element);
@@ -146,6 +162,19 @@ std::optional<std::string> elementError(const SceneElement& element) {
                 }
                 return std::nullopt;
             },
+            [](const Body& e) -> std::optional<std::string> {
+                for (const double v : {e.length, e.width, e.height, e.incidence, e.bank, e.heading}) {
+                    if (!std::isfinite(v)) return "Every parameter must be a finite number.";
+                }
+                if (!isFinite(e.position)) return "Every parameter must be a finite number.";
+                if (!(e.length > 0.0) || !(e.width > 0.0) || !(e.height > 0.0)) return "The length, width and height must be positive.";
+                if (e.lengthPanels < k_minBodyPanels || e.lengthPanels > k_maxLengthPanels || e.roundPanels < k_minBodyPanels ||
+                    e.roundPanels > k_maxRoundPanels || e.roundPanels % 4 != 0) {
+                    return std::format("A body needs {} to {} panels along its length and a multiple of 4 from {} to {} round it.",
+                                       k_minBodyPanels, k_maxLengthPanels, k_minBodyPanels, k_maxRoundPanels);
+                }
+                return std::nullopt;
+            },
         },
         element);
 }
@@ -155,6 +184,7 @@ std::optional<Vec3> anchorPoint(const SceneElement& element) {
     if (const auto* doublet = std::get_if<PointDoublet>(&element)) return doublet->position;
     if (const auto* wall = std::get_if<SymmetryPlane>(&element)) return wall->point;
     if (const auto* wing = std::get_if<Wing>(&element)) return wing->position;
+    if (const auto* body = std::get_if<Body>(&element)) return body->position;
     if (const auto* line = std::get_if<VortexLine>(&element)) return line->position;
     if (const auto* ring = std::get_if<VortexRing>(&element)) return ring->position;
     return std::nullopt;
@@ -165,6 +195,7 @@ void moveTo(SceneElement& element, Vec3 p) {
     if (auto* doublet = std::get_if<PointDoublet>(&element)) doublet->position = p;
     if (auto* wall = std::get_if<SymmetryPlane>(&element)) wall->point = p;
     if (auto* wing = std::get_if<Wing>(&element)) wing->position = p;
+    if (auto* body = std::get_if<Body>(&element)) body->position = p;
     if (auto* line = std::get_if<VortexLine>(&element)) line->position = p;
     if (auto* ring = std::get_if<VortexRing>(&element)) ring->position = p;
 }
@@ -191,14 +222,7 @@ double Wing::chordAt(double eta) const {
     return rootChord + (tipChord - rootChord) * std::abs(eta);
 }
 
-Vec3 Wing::turned(Vec3 v) const {
-    const double cb = std::cos(bank);
-    const double sb = std::sin(bank);
-    v = {v.x, cb * v.y + sb * v.z, cb * v.z - sb * v.y};
-    const double ch = std::cos(heading);
-    const double sh = std::sin(heading);
-    return {ch * v.x - sh * v.y, sh * v.x + ch * v.y, v.z};
-}
+Vec3 Wing::turned(Vec3 v) const { return bankedAndHeaded(v, bank, heading); }
 
 Vec3 Wing::surfacePoint(double eta, double x) const {
     const double chord = chordAt(eta);
@@ -222,6 +246,14 @@ Vec3 Wing::meanQuarterChord() const {
     const double pz = y * std::tan(dihedral);
     return position + turned({std::cos(incidence) * px + std::sin(incidence) * pz, 0.0, std::cos(incidence) * pz - std::sin(incidence) * px});
 }
+
+Vec3 Body::turned(Vec3 v) const {
+    const double ci = std::cos(incidence);
+    const double si = std::sin(incidence);
+    return bankedAndHeaded({ci * v.x + si * v.z, v.y, ci * v.z - si * v.x}, bank, heading);
+}
+
+double angleOfAttack(const Body& body, Vec3 stream) { return std::atan2(dot(stream, body.heightAxis()), dot(stream, body.lengthAxis())); }
 
 double angleOfAttack(const Wing& wing, Vec3 stream) { return std::atan2(dot(stream, wing.normalAxis()), dot(stream, wing.chordAxis())); }
 

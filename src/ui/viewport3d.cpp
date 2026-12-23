@@ -140,6 +140,7 @@ ImU32 elementColor(const SceneElement& element) {
     case ElementKind::Doublet: return k_doubletColor;
     case ElementKind::Wall: return k_wallColor;
     case ElementKind::Wing: return k_sheetColor;
+    case ElementKind::Body: return k_solidBodyColor;
     case ElementKind::VortexLine:
     case ElementKind::VortexRing: return k_vortexColor;
     case ElementKind::Uniform: break;
@@ -174,6 +175,9 @@ void drawMarker(ImDrawList* dl, const SceneElement& element, ImVec2 at, const Pr
         const std::array<ImVec2, 4> diamond = {at + ImVec2(0.0f, -6.5f * s), at + ImVec2(6.5f * s, 0.0f), at + ImVec2(0.0f, 6.5f * s), at + ImVec2(-6.5f * s, 0.0f)};
         dl->AddConvexPolyFilled(diamond.data(), 4, dark);
         dl->AddPolyline(diamond.data(), 4, colour, ImDrawFlags_Closed, 1.8f * s);
+    } else if (std::holds_alternative<Body>(element)) {
+        dl->AddEllipseFilled(at, ImVec2(9.0f * s, 5.5f * s), dark);
+        dl->AddEllipse(at, ImVec2(8.0f * s, 4.5f * s), colour, 0.0f, 0, 1.8f * s);
     } else if (const auto* wall = std::get_if<SymmetryPlane>(&element)) {
         if (const auto tip = onScreen(wall->point + wall->normal.unit() * arrow)) drawArrow(dl, at, *tip, colour);
         dl->AddRectFilled(at - ImVec2(4.5f * s, 4.5f * s), at + ImVec2(4.5f * s, 4.5f * s), dark);
@@ -612,7 +616,7 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
         const float middle = pos.y + 0.5f * size.y;
         drawCentredText(dl, ImVec2(pos.x + 0.5f * size.x, middle), IM_COL32(225, 228, 236, 255), "An empty scene.");
         drawCentredText(dl, ImVec2(pos.x + 0.5f * size.x, middle + 1.5f * ImGui::GetFontSize()), k_labelColor,
-                        "Add a uniform flow and a doublet or a wing with the toolbar on the left, or pick a scene from the Examples menu.");
+                        "Add a uniform flow and a body or a wing with the toolbar on the left, or pick a scene from the Examples menu.");
     }
     if (content.viewButtons) drawViewButtons(pos, scene, aspect);
     ImGui::End();

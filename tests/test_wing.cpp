@@ -139,7 +139,7 @@ TEST_CASE("wing: no flow through the surface, whatever else is in the scene") {
     tail.position = {2.5, 0.0, 0.5};
     const FlowModel m = model({UniformFlow{}, generalWing(), tail, PointSource{2.0, {-2.0, 0.5, 0.4}},
                                PointDoublet{1.0, {1.0, 0.5, 1.8}, {}}, floor});
-    CHECK(m.wingLeakage < 1e-11);
+    CHECK(m.panelLeakage < 1e-11);
     const VortexLattice& l = m.field.wings[0];
     for (std::size_t k = 0; k < l.controlPoints.size(); ++k) {
         CHECK(std::abs(dot(m.field.velocity(l.controlPoints[k]), l.normals[k])) < 1e-11);
@@ -277,7 +277,7 @@ TEST_CASE("wing: without a stream there are no loads") {
     // In the flow of a source it still turns the flow.
     const FlowModel source = model({Wing{}, PointSource{5.0, {-2.0, 0.0, -0.5}}});
     CHECK(source.wingLoads.empty());
-    CHECK(source.wingLeakage < 1e-11);
+    CHECK(source.panelLeakage < 1e-11);
 }
 
 TEST_CASE("wing: warnings where the numbers would mislead") {

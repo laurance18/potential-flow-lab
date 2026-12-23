@@ -98,7 +98,7 @@ struct StatusLine {
     std::size_t streamlines = 0;
     std::size_t stagnationPoints = 0;
     std::optional<double> wallLeakage; // largest |v . n| / |V| on the walls
-    std::optional<double> wingLeakage; // ... and on the wings
+    std::optional<double> panelLeakage; // ... and on the wings and solid bodies
     std::optional<Probe> probe;
     std::vector<std::string> warnings;
 };

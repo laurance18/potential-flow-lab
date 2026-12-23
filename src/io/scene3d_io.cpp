@@ -23,6 +23,7 @@ using nlohmann::json;
 constexpr const char* k_format2d = "pfl-scene";
 constexpr const char* k_format3d = "pfl-scene-3d";
 constexpr int k_version = 1;
+constexpr const char* k_ellipsoid = "ellipsoid"; // the shape of a body
 constexpr double k_degrees = 180.0 / std::numbers::pi;
 constexpr int k_maxDensity = 40; // lines across the box
 
@@ -73,6 +74,13 @@ constexpr Example3D k_examples[] = {
      "Drag the wall's z₀ down to see the effect fade."},
     {"wing_formation.json", "Two wings in formation",
      "The rear wing flies in the upwash beside the other's tip vortex and needs less thrust, as birds in a V."},
+    {"body_ellipsoid.json", "Body: ellipsoid",
+     "An ellipsoid at 15° to the stream, solved with source panels. The flow stops below its nose and above its tail,\n"
+     "so nothing lifts it or holds it back, but the pressures there turn it broadside on."},
+    {"body_dome.json", "Body: dome on the ground",
+     "The upper half of a sphere on a wall. With its image it is a whole sphere, so the flow is 1.5 V∞ over the top."},
+    {"body_and_wing.json", "Body beside a wing",
+     "A tank below a wing, as an aircraft carries them. The flow speeds up in the gap, which costs the wing some lift."},
 };
 
 constexpr std::array<std::pair<SliceAxis, const char*>, 3> k_sliceAxes = {{{SliceAxis::X, "x"}, {SliceAxis::Y, "y"}, {SliceAxis::Z, "z"}}};
@@ -145,6 +153,21 @@ json elementToJson(const SceneElement& element) {
                 {"chord_panels", e->chordPanels},
                 {"span_panels", e->spanPanels}};
     }
+    if (const auto* e = std::get_if<Body>(&element)) {
+        return {{"type", "body"},
+                {"shape", k_ellipsoid},
+                {"x", e->position.x},
+                {"y", e->position.y},
+                {"z", e->position.z},
+                {"length", e->length},
+                {"width", e->width},
+                {"height", e->height},
+                {"incidence_deg", e->incidence * k_degrees},
+                {"bank_deg", e->bank * k_degrees},
+                {"heading_deg", e->heading * k_degrees},
+                {"length_panels", e->lengthPanels},
+                {"round_panels", e->roundPanels}};
+    }
     const auto& e = std::get<SymmetryPlane>(element);
     return directionToJson({{"type", "wall"}, {"x", e.point.x}, {"y", e.point.y}, {"z", e.point.z}}, e.normal);
 }
@@ -155,6 +178,7 @@ SceneElement elementFromJson(const json& j) {
     const auto num = [&j](const char* key) { return j.at(key).get<double>(); };
     const auto point = [&num] { return Vec3{num("x"), num("y"), num("z")}; };
     const auto direction = [&num] { return Direction{num("azimuth_deg") / k_degrees, num("elevation_deg") / k_degrees}; };
+    const auto angle = [&j](const char* key, double otherwise) { return j.contains(key) ? j.at(key).get<double>() / k_degrees : otherwise; };
     if (type == "uniform") return UniformFlow{.speed = num("speed"), .direction = direction()};
     if (type == "source") return PointSource{.strength = num("strength"), .position = point()};
     if (type == "doublet") return PointDoublet{.strength = num("strength"), .position = point(), .axis = direction()};
@@ -168,7 +192,6 @@ SceneElement elementFromJson(const json& j) {
         const std::string planform = j.value("planform", std::string("tapered"));
         if (planform == "elliptical") w.planform = Planform::Elliptical;
         else if (planform != "tapered") throw std::runtime_error("unknown planform \"" + planform + "\"");
-        const auto angle = [&j](const char* key, double otherwise) { return j.contains(key) ? j.at(key).get<double>() / k_degrees : otherwise; };
         w.tipChord = j.value("tip_chord", w.rootChord);
         w.sweep = angle("sweep_deg", w.sweep);
         w.dihedral = angle("dihedral_deg", w.dihedral);
@@ -181,6 +204,18 @@ SceneElement elementFromJson(const json& j) {
         w.chordPanels = j.value("chord_panels", w.chordPanels);
         w.spanPanels = j.value("span_panels", w.spanPanels);
         return w;
+    }
+    if (type == "body") {
+        if (const std::string shape = j.value("shape", std::string(k_ellipsoid)); shape != k_ellipsoid) {
+            throw std::runtime_error("unknown shape \"" + shape + "\"");
+        }
+        Body b{.position = point(), .length = num("length"), .width = num("width"), .height = num("height")};
+        b.incidence = angle("incidence_deg", b.incidence);
+        b.bank = angle("bank_deg", b.bank);
+        b.heading = angle("heading_deg", b.heading);
+        b.lengthPanels = j.value("length_panels", b.lengthPanels);
+        b.roundPanels = j.value("round_panels", b.roundPanels);
+        return b;
     }
     throw std::runtime_error("unknown element type \"" + type + "\"");
 }

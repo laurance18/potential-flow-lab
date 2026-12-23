@@ -1,0 +1,10 @@
+{
+  "format": "pfl-scene-3d",
+  "version": 1,
+  "elements": [
+    {"type": "uniform", "speed": 1, "azimuth_deg": 0, "elevation_deg": 0},
+    {"type": "wall", "x": -2, "y": 1.8, "z": 0, "azimuth_deg": 0, "elevation_deg": 90},
+    {"type": "body", "shape": "ellipsoid", "x": 0, "y": 0, "z": 0, "length": 2, "width": 2, "height": 2, "length_panels": 20, "round_panels": 28}
+  ],
+  "view": {"x_min": -3, "x_max": 3, "y_min": -2.5, "y_max": 2.5, "z_min": -0.5, "z_max": 2.5, "camera": {"x": 0, "y": 0, "z": 0.6, "azimuth_deg": -120, "elevation_deg": 24, "distance": 10}, "streamline_seeds": "horizontal", "streamline_density": 15, "sheet_offset": 0.1}
+}

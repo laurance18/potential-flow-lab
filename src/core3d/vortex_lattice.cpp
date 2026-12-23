@@ -87,43 +87,6 @@ double sideStrength(const VortexLattice& l, std::size_t row, std::size_t edge) {
     return (edge > 0 ? ringStrength(l, row, edge - 1) : 0.0) - ringStrength(l, row, edge);
 }
 
-void setStrengths(VortexLattice& l, std::vector<double> circulation) {
-    l.circulation = std::move(circulation);
-    l.bound = {};
-    l.trailing = {};
-    for (std::size_t i = 0; i < l.rows; ++i) {
-        for (std::size_t j = 0; j < l.columns; ++j) {
-            add(l.bound, l.nodes[l.node(i, j)], l.nodes[l.node(i, j + 1)], boundStrength(l, i, j), boundCore(l, i, j));
-        }
-        for (std::size_t e = 0; e <= l.columns; ++e) {
-            add(l.bound, l.nodes[l.node(i, e)], l.nodes[l.node(i + 1, e)], sideStrength(l, i, e), sideCore(l, i, e));
-        }
-    }
-    for (std::size_t e = 0; e <= l.columns; ++e) {
-        add(l.trailing, l.nodes[l.node(l.rows, e)], {}, sideStrength(l, l.rows - 1, e), wakeCore(l, e));
-    }
-}
-
-// Adds to `row` (one number per ring) the velocity along n at p of every ring of `l` with unit strength.
-void addInfluence(const VortexLattice& l, Vec3 p, Vec3 n, double* row) {
-    const double k = l.handedness / k_fourPi;
-    for (std::size_t j = 0; j < l.columns; ++j) {
-        for (std::size_t i = 0; i < l.rows; ++i) {
-            const double v = k * dot(n, segmentVelocity(l.nodes[l.node(i, j)], l.nodes[l.node(i, j + 1)], boundCore(l, i, j), p));
-            row[l.panel(i, j)] += v;
-            if (i > 0) row[l.panel(i - 1, j)] -= v;
-        }
-    }
-    for (std::size_t e = 0; e <= l.columns; ++e) {
-        for (std::size_t i = 0; i < l.rows; ++i) {
-            double v = k * dot(n, segmentVelocity(l.nodes[l.node(i, e)], l.nodes[l.node(i + 1, e)], sideCore(l, i, e), p));
-            if (i + 1 == l.rows) v += k * dot(n, endlessVelocity(l.nodes[l.node(l.rows, e)], l.wake, wakeCore(l, e), p));
-            if (e > 0) row[l.panel(i, e - 1)] += v;
-            if (e < l.columns) row[l.panel(i, e)] -= v;
-        }
-    }
-}
-
 double distanceToSegment(Vec3 p, Vec3 a, Vec3 b) {
     const Vec3 l = b - a;
     const double l2 = lengthSquared(l);
@@ -168,6 +131,42 @@ double wakeDrag(const VortexLattice& l, std::span<const VortexLattice> sources) 
 }
 
 } // namespace
+
+void setStrengths(VortexLattice& l, std::vector<double> circulation) {
+    l.circulation = std::move(circulation);
+    l.bound = {};
+    l.trailing = {};
+    for (std::size_t i = 0; i < l.rows; ++i) {
+        for (std::size_t j = 0; j < l.columns; ++j) {
+            add(l.bound, l.nodes[l.node(i, j)], l.nodes[l.node(i, j + 1)], boundStrength(l, i, j), boundCore(l, i, j));
+        }
+        for (std::size_t e = 0; e <= l.columns; ++e) {
+            add(l.bound, l.nodes[l.node(i, e)], l.nodes[l.node(i + 1, e)], sideStrength(l, i, e), sideCore(l, i, e));
+        }
+    }
+    for (std::size_t e = 0; e <= l.columns; ++e) {
+        add(l.trailing, l.nodes[l.node(l.rows, e)], {}, sideStrength(l, l.rows - 1, e), wakeCore(l, e));
+    }
+}
+
+void addInfluence(const VortexLattice& l, Vec3 p, Vec3 n, double* row) {
+    const double k = l.handedness / k_fourPi;
+    for (std::size_t j = 0; j < l.columns; ++j) {
+        for (std::size_t i = 0; i < l.rows; ++i) {
+            const double v = k * dot(n, segmentVelocity(l.nodes[l.node(i, j)], l.nodes[l.node(i, j + 1)], boundCore(l, i, j), p));
+            row[l.panel(i, j)] += v;
+            if (i > 0) row[l.panel(i - 1, j)] -= v;
+        }
+    }
+    for (std::size_t e = 0; e <= l.columns; ++e) {
+        for (std::size_t i = 0; i < l.rows; ++i) {
+            double v = k * dot(n, segmentVelocity(l.nodes[l.node(i, e)], l.nodes[l.node(i + 1, e)], sideCore(l, i, e), p));
+            if (i + 1 == l.rows) v += k * dot(n, endlessVelocity(l.nodes[l.node(l.rows, e)], l.wake, wakeCore(l, e), p));
+            if (e > 0) row[l.panel(i, e - 1)] += v;
+            if (e < l.columns) row[l.panel(i, e)] -= v;
+        }
+    }
+}
 
 VortexLattice makeLattice(const Wing& wing, std::size_t element, std::size_t index, Vec3 stream) {
     VortexLattice l;
@@ -351,30 +350,6 @@ double VortexLattice::potential(Vec3 p) const {
 double VortexLattice::distance(Vec3 p) const {
     const auto outside = [](double x, double lo, double hi) { return std::max({lo - x, x - hi, 0.0}); };
     return length({std::max(low.x - dot(p, wake), 0.0), outside(dot(p, frameU), low.y, high.y), outside(dot(p, frameV), low.z, high.z)});
-}
-
-void solveLattices(std::vector<VortexLattice>& lattices, std::size_t wings, const std::function<Vec3(Vec3)>& others) {
-    std::vector<std::size_t> first(wings + 1, 0); // where the unknowns of each wing start
-    for (std::size_t w = 0; w < wings; ++w) first[w + 1] = first[w] + lattices[w].rows * lattices[w].columns;
-    const std::size_t n = first[wings];
-    if (n == 0) return;
-    std::vector<double> matrix(n * n, 0.0);
-    std::vector<double> rhs(n, 0.0);
-    for (std::size_t w = 0; w < wings; ++w) {
-        const VortexLattice& l = lattices[w];
-        parallelFor(l.controlPoints.size(), 8, [&](std::size_t begin, std::size_t end) {
-            for (std::size_t k = begin; k < end; ++k) {
-                double* row = matrix.data() + (first[w] + k) * n;
-                for (const VortexLattice& source : lattices) addInfluence(source, l.controlPoints[k], l.normals[k], row + first[source.wing]);
-                rhs[first[w] + k] = -dot(others(l.controlPoints[k]), l.normals[k]);
-            }
-        });
-    }
-    const std::vector<double> x = solveDense(std::move(matrix), std::move(rhs), 1);
-    for (VortexLattice& l : lattices) {
-        const auto from = x.begin() + static_cast<std::ptrdiff_t>(first[l.wing]);
-        setStrengths(l, std::vector<double>(from, from + static_cast<std::ptrdiff_t>(l.rows * l.columns)));
-    }
 }
 
 double WingLoads::spanEfficiency() const {

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 namespace pfl {
@@ -14,8 +15,12 @@ namespace pfl {
 // depend on the number of threads.
 std::vector<double> solveDense(std::vector<double> a, std::vector<double> b, std::size_t m);
 
-// The same system for one right-hand side by GMRES, which works out x in a few products a x where the diagonal of `a`
-// outweighs the rest, as in the 3D panel method. Empty if the residual is not down to about 1e-13 of b after 80 of them.
-std::vector<double> solveIteratively(const std::vector<double>& a, const std::vector<double>& b);
+// The solution x of one system by GMRES, from products a x alone, which `product` works out. A few are enough where
+// the diagonal of `a` outweighs the rest, as in the 3D panel method. Empty if the residual is not down to about
+// 1e-13 of b after 80 of them.
+std::vector<double> solveIteratively(const std::function<std::vector<double>(const std::vector<double>&)>& product, const std::vector<double>& b);
+
+// a x for a matrix `a` with as many columns as x has numbers.
+std::vector<double> multiply(const std::vector<double>& a, const std::vector<double>& x);
 
 } // namespace pfl

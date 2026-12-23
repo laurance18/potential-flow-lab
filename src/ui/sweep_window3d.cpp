@@ -50,6 +50,9 @@ constexpr std::array k_quantities = {
     Quantity{"Bodies: highest |V| / V∞", "max |V| / V∞", nullptr, [](const SweepBody& b) { return b.maxSpeed; }, false},
     Quantity{"Bodies: lowest Cp", "min Cp", nullptr, [](const SweepBody& b) { return b.lowestCp; }, false},
     Quantity{"Bodies: length", "Length", nullptr, [](const SweepBody& b) { return b.closed ? length(b.rear - b.front) : k_nan; }, false},
+    Quantity{"Solid bodies: C_L", "C_L", nullptr, [](const SweepBody& b) { return b.element ? b.loads.lift : k_nan; }, false},
+    Quantity{"Solid bodies: C_D", "C_D", nullptr, [](const SweepBody& b) { return b.element ? b.loads.drag : k_nan; }, false},
+    Quantity{"Solid bodies: pitching moment C_m", "C_m", nullptr, [](const SweepBody& b) { return b.element ? b.loads.moment : k_nan; }, false},
 };
 
 // The range to start with for a parameter that is now `value`.
@@ -195,7 +198,10 @@ void SweepWindow::drawResults(const Scene& scene) const {
         if (quantity.ofWing != nullptr) {
             for (const WingLoads& w : sample.wings) add(std::format("Wing #{}", w.element + 1), quantity.againstLift ? w.lift : value, quantity.ofWing(w));
         } else {
-            for (std::size_t b = 0; b < sample.bodies.size(); ++b) add(std::format("Body {}", b + 1), value, quantity.ofBody(sample.bodies[b]));
+            for (std::size_t b = 0; b < sample.bodies.size(); ++b) {
+                const std::optional<std::size_t> element = sample.bodies[b].element;
+                add(element ? std::format("Body #{}", *element + 1) : std::format("Body {}", b + 1), value, quantity.ofBody(sample.bodies[b]));
+            }
         }
     }
     if (curves.empty()) {

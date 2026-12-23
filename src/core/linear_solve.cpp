@@ -55,7 +55,20 @@ std::vector<double> solveDense(std::vector<double> a, std::vector<double> b, std
     return x;
 }
 
-std::vector<double> solveIteratively(const std::vector<double>& a, const std::vector<double>& b) {
+std::vector<double> multiply(const std::vector<double>& a, const std::vector<double>& x) {
+    const std::size_t n = x.size();
+    std::vector<double> y(n > 0 ? a.size() / n : 0);
+    parallelFor(y.size(), k_grainWork / std::max<std::size_t>(n, 1) + 1, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t row = begin; row < end; ++row) {
+            double sum = 0.0;
+            for (std::size_t j = 0; j < n; ++j) sum += a[row * n + j] * x[j];
+            y[row] = sum;
+        }
+    });
+    return y;
+}
+
+std::vector<double> solveIteratively(const std::function<std::vector<double>(const std::vector<double>&)>& product, const std::vector<double>& b) {
     const std::size_t n = b.size();
     const double size = std::sqrt(dotProduct(b, b));
     if (size == 0.0) return std::vector<double>(n, 0.0);
@@ -68,14 +81,7 @@ std::vector<double> solveIteratively(const std::vector<double>& a, const std::ve
     while (std::abs(right.back()) > k_residual * size) {
         const std::size_t k = columns.size();
         if (k == k_mostIterations) return {};
-        std::vector<double> next(n);
-        parallelFor(n, k_grainWork / n + 1, [&](std::size_t begin, std::size_t end) {
-            for (std::size_t row = begin; row < end; ++row) {
-                double sum = 0.0;
-                for (std::size_t j = 0; j < n; ++j) sum += a[row * n + j] * basis[k][j];
-                next[row] = sum;
-            }
-        });
+        std::vector<double> next = product(basis[k]);
         std::vector<double> column;
         for (const std::vector<double>& v : basis) {
             const double part = dotProduct(next, v);

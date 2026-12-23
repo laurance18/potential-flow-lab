@@ -14,11 +14,13 @@
 namespace pfl::flow3d {
 
 struct SweepBody {
+    std::optional<std::size_t> element; // of a solid body, with its loads; none for one that the elements make
     bool closed = false;
     Vec3 front;
     Vec3 rear;               // BodySurface::rear
     double maxSpeed = 0.0;   // over V_inf
     double lowestCp = 0.0;
+    BodyLoads loads;         // of a solid body, whose front and rear are the ends of its length
 };
 
 struct SweepSample {

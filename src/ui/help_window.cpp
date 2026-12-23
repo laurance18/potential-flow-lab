@@ -631,8 +631,10 @@ void HelpWindow::drawConventions3d() {
         {"Wing", "Placed by the quarter-chord point of its root. Incidence, twist: > 0 nose up. Sweep: > 0 back towards the tips. Dihedral: > 0 tips up. Bank: > 0 "
                  "right tip down. Heading: as an azimuth. It is thin: a lattice of vortex rings on the camber surface, solved so that V·n = 0 on every panel, "
                  "with a wake that leaves the trailing edge along the free stream."},
+        {"Body", "A solid ellipsoid, placed by its centre: length from nose to tail, width and height. Incidence, bank and heading as a wing's. Its surface is "
+                 "covered with flat source panels, solved together with the wings so that V·n = 0 on every one."},
         {"Wall", "A point on it and its normal, which points into the fluid. Images: a source keeps Λ, a doublet and a ring get the mirrored axis, a straight "
-                 "vortex the mirrored axis and −Γ, a wing its mirror image. A uniform flow keeps only its part along the wall."},
+                 "vortex the mirrored axis and −Γ, a wing or body its mirror image. A uniform flow keeps only its part along the wall."},
     };
     static constexpr std::pair<const char*, const char*> k_loads[] = {
         {"Pressure coefficient", "Cp = 1 − |V|²/V∞² (Bernoulli), with V∞ the speed of the free stream. Without one there is no Cp and no lift coefficient."},
@@ -641,6 +643,9 @@ void HelpWindow::drawConventions3d() {
                          "the stream. The drag is only that of the trailing vortices: there is no friction in a potential flow."},
         {"C_m", "Pitching moment about the quarter-chord point of the mean aerodynamic chord c̄, over ½ρV∞²Sc̄; > 0 nose up."},
         {"C_Y", "Side force, along the span to the right."},
+        {"Loads on a body", "C_L, C_D and C_Y over ½ρV∞²S with S = π/4 · width · height, the frontal area; C_m about the centre, also over the length. A body alone in a "
+                            "stream feels no force (d'Alembert), but a long one at an angle is turned further from it: C_m = ⅔ sin 2α (k₂ − k₁) (Munk), with k₁ and "
+                            "k₂ its added masses along and across."},
         {"Span efficiency", "e = C_L²/(π AR C_Di), with AR = b²/S: 1 for a flat wing with an elliptical lift distribution."},
     };
     section("Coordinates", k_coordinates);
@@ -896,7 +901,7 @@ void HelpWindow::drawAbout() {
         "An interactive potential-flow simulator in two and three dimensions: elementary flows (uniform flow, source "
         "and sink, vortex, doublet, sector flow) and symmetry walls superposed, with evenly spaced "
         "streamlines, equipotential lines, pressure contours, surface pressure and forces, tracer particles "
-        "and dye, parameter sweeps, recordings and built-in physics checks. In 3D also vortex rings, bodies and thin wings.");
+        "and dye, parameter sweeps, recordings and built-in physics checks. In 3D also vortex rings, solid bodies and thin wings.");
     blockGap();
     ImGui::TextWrapped("Senior mechanical-engineering semester project, Fall 2026. Written in C++20 by Deniz Işık.");
     blockGap();

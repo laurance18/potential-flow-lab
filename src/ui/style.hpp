@@ -19,6 +19,7 @@ inline constexpr ImU32 k_sectorColor = IM_COL32(90, 205, 225, 255);
 inline constexpr ImU32 k_wallColor = IM_COL32(235, 235, 235, 255);
 inline constexpr ImU32 k_uniformColor = IM_COL32(235, 235, 235, 255);
 inline constexpr ImU32 k_panelColor = IM_COL32(150, 195, 255, 255);     // panel bodies: outline and markers
+inline constexpr ImU32 k_solidBodyColor = k_panelColor;                 // 3D: solid bodies
 inline constexpr ImU32 k_panelFillColor = IM_COL32(44, 50, 64, 255);   // ... and the solid inside
 inline constexpr ImU32 k_sheetColor = IM_COL32(255, 205, 140, 255);     // thin airfoils: the camber line; wings
 

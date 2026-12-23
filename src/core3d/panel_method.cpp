@@ -1,11 +1,13 @@
 #include "core3d/panel_method.hpp"
 
-#include "core/linear_solve.hpp"
 #include "core/parallel.hpp"
+#include "core3d/flow_field.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <span>
 #include <utility>
 
 namespace pfl::flow3d {
@@ -15,6 +17,7 @@ constexpr double k_pi = std::numbers::pi;
 constexpr double k_fourPi = 4.0 * k_pi;
 constexpr double k_onPanel = 1e-9;      // height above a panel, relative to its size, that counts as on it
 constexpr double k_nearestEdge = 1e-15; // keeps L_e finite on an edge, relative to its length
+constexpr double k_patchMargin = 0.05;  // see stagnationAmong()
 
 // A panel as seen from p, for unit strength / (4 pi).
 struct PanelView {
@@ -95,6 +98,85 @@ SourcePanel makePanel(const std::array<Vec3, 4>& nodes) {
     return panel;
 }
 
+// Where the velocity on the surface is zero, if that is among the control points `around`, which go once round the
+// middle of the patch: the velocity between them is taken to change evenly.
+std::optional<Vec3> stagnationAmong(const SourcePanels& s, std::span<const Vec3> velocities, std::span<const std::size_t> around) {
+    Vec3 middle;
+    Vec3 normal;
+    for (const std::size_t i : around) {
+        middle += s.panels[i].centre / static_cast<double>(around.size());
+        normal += s.panels[i].normal;
+    }
+    normal = normalized(normal);
+    const auto [u, v] = frameAround(normal);
+    // The least-squares fit V = a + G r. With the r measured from the middle, the average is a.
+    double auu = 0.0, auv = 0.0, avv = 0.0;
+    double a[2] = {0.0, 0.0};
+    double b[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+    for (const std::size_t i : around) {
+        const Vec3 r = s.panels[i].centre - middle;
+        const double x = dot(r, u);
+        const double y = dot(r, v);
+        const double w[2] = {dot(velocities[i], u), dot(velocities[i], v)};
+        auu += x * x;
+        auv += x * y;
+        avv += y * y;
+        for (int k = 0; k < 2; ++k) {
+            a[k] += w[k] / static_cast<double>(around.size());
+            b[k][0] += w[k] * x;
+            b[k][1] += w[k] * y;
+        }
+    }
+    const double spread = auu * avv - auv * auv;
+    if (!(spread > 1e-12 * (auu + avv) * (auu + avv))) return std::nullopt;
+    double g[2][2];
+    for (int k = 0; k < 2; ++k) {
+        g[k][0] = (b[k][0] * avv - b[k][1] * auv) / spread;
+        g[k][1] = (b[k][1] * auu - b[k][0] * auv) / spread;
+    }
+    const double determinant = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+    const double size = std::abs(g[0][0]) + std::abs(g[0][1]) + std::abs(g[1][0]) + std::abs(g[1][1]);
+    if (!(std::abs(determinant) > 1e-9 * size * size)) return std::nullopt;
+    const double x = -(a[0] * g[1][1] - a[1] * g[0][1]) / determinant;
+    const double y = -(a[1] * g[0][0] - a[0] * g[1][0]) / determinant;
+    // On the same side of every edge as the middle, or a little beyond it.
+    for (std::size_t k = 0; k < around.size(); ++k) {
+        const Vec3 from = s.panels[around[k]].centre - middle;
+        const Vec3 to = s.panels[around[(k + 1) % around.size()]].centre - middle;
+        const double fx = dot(from, u), fy = dot(from, v), tx = dot(to, u), ty = dot(to, v);
+        const double whole = fx * ty - fy * tx;
+        const double part = (tx - fx) * (y - fy) - (ty - fy) * (x - fx);
+        if (part * whole < -k_patchMargin * whole * whole) return std::nullopt;
+    }
+    // Out to the surface.
+    const Vec3 p = middle + u * x + v * y;
+    const auto through = s.crossing(p, normal);
+    return through ? p + normal * through->second : p;
+}
+
+// The patches are the panels' control points round every node. They cover the surface once.
+std::vector<Vec3> stagnationPointsOn(const SourcePanels& s, std::span<const Vec3> velocities, double maxSpeed) {
+    if (!(maxSpeed > 0.0)) return {};
+    std::vector<Vec3> points;
+    const SurfaceGrid& g = s.grid;
+    const auto look = [&](std::span<const std::size_t> around) {
+        const std::optional<Vec3> p = stagnationAmong(s, velocities, around);
+        if (p && std::ranges::none_of(points, [&](Vec3 q) { return length(q - *p) < s.panelSize; })) points.push_back(*p);
+    };
+    for (const std::size_t row : {std::size_t{0}, g.rows - 1}) {
+        std::vector<std::size_t> ring;
+        for (std::size_t j = 0; j < g.columns; ++j) ring.push_back(g.panel(row, j));
+        look(ring);
+    }
+    for (std::size_t i = 0; i + 1 < g.rows; ++i) {
+        for (std::size_t j = 0; j < g.columns; ++j) {
+            const std::size_t next = (j + 1) % g.columns;
+            look(std::array{g.panel(i, j), g.panel(i + 1, j), g.panel(i + 1, next), g.panel(i, next)});
+        }
+    }
+    return points;
+}
+
 } // namespace
 
 SurfaceGrid ellipsoidGrid(Vec3 centre, Vec3 semiAxes, std::size_t rows, std::size_t columns) {
@@ -108,6 +190,13 @@ SurfaceGrid ellipsoidGrid(Vec3 centre, Vec3 semiAxes, std::size_t rows, std::siz
             grid.nodes.push_back(centre + Vec3{-semiAxes.x * std::cos(polar), semiAxes.y * radius * std::sin(angle), semiAxes.z * radius * std::cos(angle)});
         }
     }
+    return grid;
+}
+
+SurfaceGrid bodyGrid(const Body& body) {
+    SurfaceGrid grid = ellipsoidGrid({}, Vec3{body.length, body.width, body.height} * 0.5, static_cast<std::size_t>(body.lengthPanels),
+                                     static_cast<std::size_t>(body.roundPanels));
+    for (Vec3& p : grid.nodes) p = body.position + body.turned(p);
     return grid;
 }
 
@@ -155,8 +244,9 @@ Gradient SourcePanel::velocityGradient(Vec3 p) const {
     return g;
 }
 
-SourcePanels makeSourcePanels(SurfaceGrid grid, std::size_t body) {
+SourcePanels makeSourcePanels(SurfaceGrid grid, std::size_t element, std::size_t body) {
     SourcePanels s;
+    s.element = element;
     s.body = body;
     s.panels.reserve(grid.rows * grid.columns);
     for (std::size_t i = 0; i < grid.rows; ++i) {
@@ -166,6 +256,8 @@ SourcePanels makeSourcePanels(SurfaceGrid grid, std::size_t body) {
         }
     }
     s.strengths.assign(s.panels.size(), 0.0);
+    s.loadStrengths = s.strengths;
+    s.panelSize = s.panels.empty() ? 0.0 : std::sqrt(s.area() / static_cast<double>(s.panels.size()));
     if (!grid.nodes.empty()) s.box = {grid.nodes.front(), grid.nodes.front()};
     for (const Vec3 p : grid.nodes) {
         s.box.min = {std::min(s.box.min.x, p.x), std::min(s.box.min.y, p.y), std::min(s.box.min.z, p.z)};
@@ -188,10 +280,17 @@ SourcePanels mirrored(const SourcePanels& panels, const SymmetryPlane& wall) {
             if (i < from.rows && j < from.columns) strengths.push_back(panels.strengths[from.panel(i, from.columns - 1 - j)]);
         }
     }
-    SourcePanels image = makeSourcePanels(std::move(grid), panels.body);
+    SourcePanels image = makeSourcePanels(std::move(grid), panels.element, panels.body);
     image.strengths = std::move(strengths);
     image.reversed = !panels.reversed;
     return image;
+}
+
+bool coincide(const SourcePanels& a, const SourcePanels& b, double tolerance) {
+    if (a.panels.size() != b.panels.size()) return false;
+    return std::ranges::all_of(a.panels, [&](const SourcePanel& p) {
+        return std::ranges::any_of(b.panels, [&](const SourcePanel& q) { return length(p.centre - q.centre) <= tolerance; });
+    });
 }
 
 Vec3 SourcePanels::velocity(Vec3 p) const {
@@ -216,12 +315,39 @@ Gradient SourcePanels::velocityGradient(Vec3 p) const {
     return sum;
 }
 
-bool SourcePanels::contains(Vec3 p) const {
-    if (panels.empty() || !box.contains(p)) return false;
-    // The surface is seen from behind all round, or else as much from the front as from behind.
-    double sum = 0.0;
-    for (const SourcePanel& panel : panels) sum += panel.solidAngle(p);
-    return sum < -0.5 * k_fourPi;
+SourcePanels::Nearest SourcePanels::nearest(Vec3 p) const {
+    Nearest n{.height = -std::numeric_limits<double>::infinity(), .normal = {}};
+    for (const SourcePanel& panel : panels) {
+        const double height = dot(p - panel.centre, panel.normal);
+        if (height > n.height) n = {height, panel.normal};
+    }
+    return n;
+}
+
+double SourcePanels::clearance(Vec3 p) const {
+    // Far away the distance to the box round it is good enough.
+    const Vec3 out{std::max({box.min.x - p.x, p.x - box.max.x, 0.0}), std::max({box.min.y - p.y, p.y - box.max.y, 0.0}),
+                   std::max({box.min.z - p.z, p.z - box.max.z, 0.0})};
+    const double away = length(out);
+    return away > panelSize ? away : nearest(p).height;
+}
+
+std::optional<std::pair<double, double>> SourcePanels::crossing(Vec3 origin, Vec3 direction) const {
+    double from = -std::numeric_limits<double>::infinity();
+    double to = -from;
+    for (const SourcePanel& panel : panels) { // the line is behind every panel's plane inside
+        const double height = dot(origin - panel.centre, panel.normal);
+        const double rate = dot(direction, panel.normal);
+        if (rate == 0.0) {
+            if (height > 0.0) return std::nullopt;
+        } else if (rate < 0.0) {
+            from = std::max(from, -height / rate);
+        } else {
+            to = std::min(to, -height / rate);
+        }
+    }
+    if (!(from < to)) return std::nullopt;
+    return std::pair{from, to};
 }
 
 double SourcePanels::area() const {
@@ -236,33 +362,46 @@ double SourcePanels::netSource() const {
     return sum;
 }
 
-void solveSourcePanels(std::vector<SourcePanels>& surfaces, std::size_t bodies, const std::function<Vec3(Vec3)>& others) {
-    std::vector<std::size_t> first(bodies + 1, 0); // where the unknowns of each body start
-    for (std::size_t b = 0; b < bodies; ++b) first[b + 1] = first[b] + surfaces[b].panels.size();
-    const std::size_t n = first[bodies];
-    if (n == 0) return;
-    std::vector<double> matrix(n * n, 0.0);
-    std::vector<double> rhs(n, 0.0);
-    for (std::size_t b = 0; b < bodies; ++b) {
-        parallelFor(surfaces[b].panels.size(), 4, [&](std::size_t begin, std::size_t end) {
-            for (std::size_t k = begin; k < end; ++k) {
-                const SourcePanel& panel = surfaces[b].panels[k];
-                double* row = matrix.data() + (first[b] + k) * n;
-                for (const SourcePanels& source : surfaces) {
-                    for (std::size_t j = 0; j < source.panels.size(); ++j) {
-                        row[first[source.body] + source.unknown(j)] += dot(source.panels[j].velocity(panel.centre), panel.normal);
-                    }
-                }
-                rhs[first[b] + k] = -dot(others(panel.centre), panel.normal);
+std::vector<BodyLoads> bodyLoads(const std::vector<Body>& shapes, const FlowField& field) {
+    const double speed = length(field.freeStream);
+    std::vector<BodyLoads> all;
+    for (std::size_t b = 0; b < shapes.size(); ++b) {
+        const SourcePanels& s = field.bodies[b];
+        const Body& shape = shapes[b];
+        BodyLoads loads;
+        loads.element = s.element;
+        loads.shape = shape;
+        loads.velocities.resize(s.panels.size());
+        std::vector<Vec3> forces(s.panels.size());
+        parallelFor(s.panels.size(), 8, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t i = begin; i < end; ++i) {
+                const Vec3 p = s.panels[i].centre;
+                const Vec3 v = field.velocity(p);
+                loads.velocities[i] = v;
+                forces[i] = (v - s.velocity(p)) * (-s.loadStrengths[i] * s.panels[i].area);
             }
         });
+        for (std::size_t i = 0; i < s.panels.size(); ++i) {
+            loads.maxSpeed = std::max(loads.maxSpeed, length(loads.velocities[i]));
+            loads.leakage = std::max(loads.leakage, std::abs(dot(loads.velocities[i], s.panels[i].normal)));
+            loads.force += forces[i];
+            loads.turning += cross(s.panels[i].centre - shape.position, forces[i]);
+        }
+        loads.leakage = loads.maxSpeed > 0.0 ? loads.leakage / (speed > 0.0 ? speed : loads.maxSpeed) : 0.0;
+        if (speed > 0.0) {
+            const Vec3 downstream = field.freeStream / speed;
+            const Vec3 up = normalized(cross(downstream, shape.widthAxis()), shape.heightAxis());
+            const double scale = 1.0 / (0.5 * speed * speed * shape.frontalArea());
+            loads.alpha = angleOfAttack(shape, field.freeStream);
+            loads.lift = scale * dot(loads.force, up);
+            loads.drag = scale * dot(loads.force, downstream);
+            loads.sideForce = scale * dot(loads.force, cross(up, downstream));
+            loads.moment = scale / shape.length * dot(loads.turning, shape.widthAxis());
+        }
+        loads.stagnationPoints = stagnationPointsOn(s, loads.velocities, loads.maxSpeed);
+        all.push_back(std::move(loads));
     }
-    // The large terms are all on the diagonal, so a few iterations are enough. Not where bodies overlap.
-    std::vector<double> x = solveIteratively(matrix, rhs);
-    if (x.empty()) x = solveDense(std::move(matrix), std::move(rhs), 1);
-    for (SourcePanels& s : surfaces) {
-        for (std::size_t j = 0; j < s.panels.size(); ++j) s.strengths[j] = x[first[s.body] + s.unknown(j)];
-    }
+    return all;
 }
 
 } // namespace pfl::flow3d

@@ -39,7 +39,10 @@ pfl_embed_resources(pfl_examples
         examples/3d/wing_elliptical.json
         examples/3d/wing_and_tail.json
         examples/3d/wing_ground_effect.json
-        examples/3d/wing_formation.json)
+        examples/3d/wing_formation.json
+        examples/3d/body_ellipsoid.json
+        examples/3d/body_dome.json
+        examples/3d/body_and_wing.json)
 
 add_library(pfl_io STATIC
     scene_io.hpp scene_io.cpp

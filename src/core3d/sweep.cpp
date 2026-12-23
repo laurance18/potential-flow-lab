@@ -16,14 +16,28 @@ std::optional<SweepSample> sampleSweep(const Scene& scene, ParameterRef ref, dou
 
     SweepSample sample;
     sample.value = value;
-    const std::vector<StagnationPoint> points = findStagnationPoints(model.field, box, typicalSpeed(model.field, box));
+    const std::vector<StagnationPoint> points = stagnationPoints(model, box, typicalSpeed(model.field, box));
     for (const StagnationPoint& p : points) sample.stagnationPoints.push_back(p.position);
     for (const BodySurface& body : findBodies(model.field, points, box)) {
-        sample.bodies.push_back({.closed = body.closed,
+        sample.bodies.push_back({.element = std::nullopt,
+                                 .closed = body.closed,
                                  .front = body.front,
                                  .rear = body.rear,
                                  .maxSpeed = body.maxSpeed / model.freeStreamSpeed,
-                                 .lowestCp = pressureCoefficient(body.maxSpeed, model.freeStreamSpeed)});
+                                 .lowestCp = pressureCoefficient(body.maxSpeed, model.freeStreamSpeed),
+                                 .loads = {}});
+    }
+    for (BodyLoads& loads : model.bodyLoads) {
+        if (!(model.freeStreamSpeed > 0.0)) break;
+        const Vec3 half = loads.shape.lengthAxis() * (0.5 * loads.shape.length);
+        const double fastest = loads.maxSpeed;
+        sample.bodies.push_back({.element = loads.element,
+                                 .closed = true,
+                                 .front = loads.shape.position - half,
+                                 .rear = loads.shape.position + half,
+                                 .maxSpeed = fastest / model.freeStreamSpeed,
+                                 .lowestCp = pressureCoefficient(fastest, model.freeStreamSpeed),
+                                 .loads = std::move(loads)});
     }
     sample.wings = std::move(model.wingLoads);
     return sample;

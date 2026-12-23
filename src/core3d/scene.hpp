@@ -4,7 +4,7 @@
 // or vortex ring has its axis mirrored, a mirrored vortex line turns the other way, and a uniform flow keeps only its part along every wall. One wall, or walls
 // meeting at pi/k, close exactly; between parallel walls the images go on for ever, so they are cut
 // off and FlowModel::imagesExact is false. A mirrored wing has the same circulation the other way round, and
-// the wings are solved with their images there.
+// the wings are solved with their images there, as are the solid bodies.
 #pragma once
 
 #include "core3d/camera.hpp"
@@ -55,10 +55,16 @@ struct FlowModel {
     std::vector<Wing> wings;
     std::vector<WingLoads> wingLoads;
     double wakeDragArea = 0.0; // of all the wings together (vortex_lattice.hpp)
-    double wingLeakage = 0.0;
+    // One of each per solid body, likewise.
+    std::vector<Body> bodies;
+    std::vector<BodyLoads> bodyLoads;
+    double panelLeakage = 0.0; // the largest flow through the wings (wingLeakage()) and bodies
 };
 
 FlowModel buildFlowModel(const Scene& scene);
+
+// The stagnation points in `box`: those in the flow (findStagnationPoints()) and those on the solid bodies.
+std::vector<StagnationPoint> stagnationPoints(const FlowModel& model, const Box3& box, double referenceSpeed);
 
 // `p` mirrored in the wall.
 Vec3 reflect(Vec3 p, const SymmetryPlane& wall);

@@ -73,6 +73,9 @@ constexpr Color k_pointColor = rgba(255, 255, 255);
 constexpr Color k_wingEdge = rgba(255, 225, 180);
 constexpr Color k_wingGrid = rgba(20, 20, 26, 130);
 constexpr Color k_wingImage = rgba(255, 205, 140, 80);
+constexpr Color k_bodyGrid = rgba(20, 20, 26, 70);
+constexpr Color k_solidColor = rgba(150, 156, 170); // of a body without Cp
+constexpr std::size_t k_imageStride = 2;  // every second line of the panels of a body's image is drawn
 constexpr Color k_wakeColor = rgba(255, 176, 70);
 constexpr double k_wakeRadius = 0.0014;     // of the strongest trailing vortex, in box diagonals
 constexpr double k_wingLineOffset = 0.0004; // box diagonals
@@ -292,7 +295,7 @@ void App3D::frame(double dt) {
                               .canReloadShaders = shaderHotReloadAvailable(),
                               .hasFlow = m_referenceSpeed > 0.0,
                               .hasLines = !m_streamlines.empty(),
-                              .hasSurfaces = !m_bodies.empty() || !m_model.wingLoads.empty(),
+                              .hasSurfaces = !m_bodies.empty() || !m_model.wingLoads.empty() || !m_model.bodyLoads.empty(),
                               .hasWingLoads = !m_model.wingLoads.empty(),
                               .aspect = aspect,
                               .status = {.performance = m_performance.stats(),
@@ -773,7 +776,7 @@ void App3D::updateFlow() {
     m_warnings = sceneWarnings(m_scene, m_model);
     m_wallLeakage = wallLeakage(m_model.field, view.box);
     m_referenceSpeed = typicalSpeed(m_model.field, view.box);
-    m_stagnationPoints = findStagnationPoints(m_model.field, view.box, m_referenceSpeed);
+    m_stagnationPoints = stagnationPoints(m_model, view.box, m_referenceSpeed);
     m_streamlines.clear();
     if (view.showStreamlines) {
         m_streamlines = computeStreamlines(
@@ -782,10 +785,11 @@ void App3D::updateFlow() {
     }
     m_bodies = findBodies(m_model.field, m_stagnationPoints, view.box);
     m_lowestCp.reset();
-    for (const BodySurface& body : m_bodies) {
-        const double lowest = pressureCoefficient(body.maxSpeed, m_model.freeStreamSpeed);
-        m_lowestCp = std::min(m_lowestCp.value_or(-0.25), lowest);
-    }
+    const auto include = [this](double fastest) {
+        if (m_model.freeStreamSpeed > 0.0) m_lowestCp = std::min(m_lowestCp.value_or(-0.25), pressureCoefficient(fastest, m_model.freeStreamSpeed));
+    };
+    for (const BodySurface& body : m_bodies) include(body.maxSpeed);
+    for (const BodyLoads& body : m_model.bodyLoads) include(body.maxSpeed);
     // The pressure difference is endless at a sharp leading edge, so the first panels of the tips may be far
     // above the rest: the colours leave out the most loaded part of the wings.
     std::vector<std::pair<double, double>> loading; // ΔCp and area of every panel
@@ -823,6 +827,7 @@ void App3D::updateSlice() {
     m_disturbanceScale = 0.0;
     if (view.slice.show && m_referenceSpeed > 0.0) {
         m_slice = sampleSlice(m_model.field, view.box, view.slice, k_sliceNodes);
+        const SliceGrid drawn = view.showBodies ? closedAtBodies(m_slice, m_model.field) : m_slice;
         const auto seeThrough = [](Color color) { return (color & 0x00ffffffu) | (k_sliceAlpha << 24); };
         if (view.slice.quantity == SliceQuantity::Pressure && m_model.freeStreamSpeed > 0.0) {
             // The scale of the bodies, so that a colour means one thing.
@@ -830,17 +835,17 @@ void App3D::updateSlice() {
                                       ? *m_lowestCp
                                       : std::min(-0.25, pressureCoefficient(highSpeed(m_slice, k_sliceFastShare), m_model.freeStreamSpeed));
             m_sliceLowestCp = lowest;
-            addSlice(translucent, m_slice, [&](Vec3 v) {
+            addSlice(translucent, drawn, [&](Vec3 v) {
                 return seeThrough(static_cast<Color>(pressureColor(pressureCoefficient(length(v), m_model.freeStreamSpeed), lowest)));
             });
         } else if (view.slice.quantity == SliceQuantity::Disturbance && m_model.freeStreamSpeed > 0.0) {
             const Vec3 stream = m_model.field.freeStream;
             // Not a scale made of rounding errors where there is nothing but the stream.
             m_disturbanceScale = std::max(highSpeed(m_slice, k_sliceFastShare, stream), 1e-3 * m_model.freeStreamSpeed);
-            addSlice(translucent, m_slice, [&](Vec3 v) { return seeThrough(speedColor(length(v - stream) / m_disturbanceScale)); });
+            addSlice(translucent, drawn, [&](Vec3 v) { return seeThrough(speedColor(length(v - stream) / m_disturbanceScale)); });
         } else {
             const double top = k_speedScaleFactor * m_referenceSpeed;
-            addSlice(translucent, m_slice, [&](Vec3 v) { return seeThrough(speedColor(length(v) / top)); });
+            addSlice(translucent, drawn, [&](Vec3 v) { return seeThrough(speedColor(length(v) / top)); });
         }
     }
     for (const SymmetryPlane& wall : m_model.field.walls) {
@@ -866,6 +871,11 @@ void App3D::buildMeshes() {
             return static_cast<Color>(pressureColor(pressureCoefficient(speed, m_model.freeStreamSpeed), *m_lowestCp));
         };
         for (const BodySurface& body : m_bodies) addBody(opaque, body, m_model.field, bodyColor);
+        for (std::size_t b = 0; b < m_model.bodyLoads.size(); ++b) addBody(opaque, m_model.field.bodies[b], m_model.bodyLoads[b].velocities, m_model.field, bodyColor);
+    } else if (view.showBodies) { // no stream, no Cp
+        for (std::size_t b = 0; b < m_model.bodyLoads.size(); ++b) {
+            addBody(opaque, m_model.field.bodies[b], m_model.bodyLoads[b].velocities, m_model.field, [](double) { return k_solidColor; });
+        }
     }
     if (view.showStagnationPoints) {
         for (const StagnationPoint& p : m_stagnationPoints) addBall(opaque, p.position, k_pointRadius * diagonal, k_pointColor);
@@ -900,6 +910,12 @@ void App3D::buildMeshes() {
         const std::vector<Vec3> outline = wallOutline(wall, view.box);
         if (outline.size() < 3) continue;
         for (std::size_t i = 0; i < outline.size(); ++i) addLine(lines, outline[i], outline[(i + 1) % outline.size()], k_wallEdge);
+    }
+    for (std::size_t i = 0; view.showBodies && i < m_model.field.bodies.size(); ++i) {
+        const SourcePanels& body = m_model.field.bodies[i];
+        const double offset = k_wingLineOffset * diagonal;
+        if (body.body == i) addBodyLines(lines, body, m_model.field, k_bodyGrid, offset);
+        else if (view.showImages) addBodyLines(lines, body, FlowField{}, k_wingImage, offset, k_imageStride);
     }
     for (std::size_t i = 0; i < m_model.field.wings.size(); ++i) {
         const VortexLattice& lattice = m_model.field.wings[i];
@@ -946,9 +962,9 @@ void App3D::updateDye(double dt) {
         const double guard = diagonal / 400.0;
         const double longest = diagonal / 300.0;
         m_dye.step(
-            dt, emitters, [&field, timeScale](Vec3 p) { return field.velocity(p) * timeScale; },
-            [&field, guard](Vec3 p) { return field.inDomain(p) && field.singularDistance(p) >= guard; },
-            [&field, longest](Vec3 p) { return std::min({longest, field.wingStep(p), 0.1 * field.singularDistance(p)}); });
+            dt, emitters, [&field, timeScale](Vec3 p) { return field.guidedVelocity(p) * timeScale; },
+            [&field, guard](Vec3 p) { return field.follows(p) && field.singularDistance(p) >= guard; },
+            [&field, longest](Vec3 p) { return std::min({longest, field.surfaceStep(p), 0.1 * field.singularDistance(p)}); });
         const DyeLook look{.radius = k_dyeRadius * diagonal, .pulse = k_dyePulse, .maxAge = k_dyeLifetime, .widestGap = k_dyeGap * diagonal};
         for (const DyeStreak& streak : m_dye.streaks()) {
             const auto colour = static_cast<Color>(dyeColor(streak.colour));
@@ -986,7 +1002,7 @@ StatusLine App3D::statusLine() const {
     return {.streamlines = m_streamlines.size(),
             .stagnationPoints = m_stagnationPoints.size(),
             .wallLeakage = m_wallLeakage,
-            .wingLeakage = m_model.wings.empty() ? std::nullopt : std::optional(m_model.wingLeakage),
+            .panelLeakage = m_model.wings.empty() && m_model.bodies.empty() ? std::nullopt : std::optional(m_model.panelLeakage),
             .probe = probe,
             .warnings = m_warnings};
 }

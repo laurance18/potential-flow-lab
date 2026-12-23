@@ -22,6 +22,8 @@ other in a second window.
 - **Wings** of any span, taper, sweep, dihedral, twist and NACA camber, or elliptical, solved with the
   vortex lattice method: lift, induced drag, pitching moment, span efficiency and the lift along the span.
   Several wings and walls act on each other (tail in the downwash, formation flight, ground effect).
+- **Solid bodies**: ellipsoids of any proportions at any angle, solved with source panels together with the wings and
+  walls: surface Cp, forces and pitching moment.
 - A camera to turn, move and zoom, with front, side and top views, in perspective or not.
 - Streamlines as tubes coloured by speed, from a grid across the stream or a single sheet; tracer
   particles; dye rakes; stagnation points.
@@ -34,8 +36,8 @@ other in a second window.
   or lowest Cp against it.
 - Exports, also from the command line: PNG images, CSV data (field, slice, streamlines, surfaces, wing loads,
   sweeps) and MP4 or GIF recordings, which can play a sweep and turn the view once round.
-- **Verify** (F5): 31 checks against exact results: Biot–Savart, the sphere and Rankine bodies, wall images,
-  thin-airfoil theory, elliptical wings, ...
+- **Verify** (F5): 35 checks against exact results: Biot–Savart, the sphere and Rankine bodies, wall images,
+  thin-airfoil theory, elliptical wings, ellipsoids, ...
 - Example scenes and JSON scene files of its own.
 
 ### 2D mode
@@ -211,8 +213,8 @@ As a final check, copy the exe alone into an empty folder on another PC and doub
 ```
 src/core/     pure math/physics (no OpenGL/ImGui): flow elements, superposition, wall images,
               scene model and warnings, undo history, RK4 streamlines, tracer particles
-src/core3d/   the same for the 3D mode: elements, images, wings (vortex lattice), stagnation points,
-              streamlines, body surfaces, particles, camera and the meshes to draw
+src/core3d/   the same for the 3D mode: elements, images, wings (vortex lattice), solid bodies (source panels),
+              stagnation points, streamlines, body surfaces, particles, camera and the meshes to draw
 src/render/   OpenGL wrappers: shaders (with error logs), buffers, framebuffer, particle layer,
               3D scene
 src/ui/       ImGui/ImPlot: start screen, menus, toolbar, parameter dialog, plot view, 3D view and

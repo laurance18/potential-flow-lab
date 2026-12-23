@@ -143,6 +143,12 @@ TEST_CASE("3D scene: files that are wrong are refused with a reason") {
     CHECK(error(withElement(wing + R"("span": -2})")).find("span") != std::string::npos);
     CHECK(error(withElement(wing + R"("span": 2, "planform": "round"})")).find("round") != std::string::npos);
     CHECK(error(withElement(wing + R"("span": 2, "span_panels": 5000})")).find("anels") != std::string::npos);
+    const std::string body = R"({"type": "body", "x": 0, "y": 0, "z": 0, "length": 2, "width": 1, )";
+    CHECK(error(withElement(body + R"("shape": "ellipsoid"})")).find("element #1") != std::string::npos); // no height
+    CHECK(error(withElement(body + R"("height": 1, "shape": "cube"})")).find("cube") != std::string::npos);
+    CHECK(error(withElement(body + R"("height": 0})")).find("height") != std::string::npos);
+    CHECK(error(withElement(body + R"("height": 1, "round_panels": 13})")).find("multiple of 4") != std::string::npos);
+    CHECK(scene3dFromJson(withElement(body + R"("height": 1})")).scene.has_value()); // the rest has defaults
     const std::string head = R"({"format": "pfl-scene-3d", "version": 1, "elements": [], "view": )";
     CHECK(error(head + R"({"x_min": 5}})").find("view") != std::string::npos);
     CHECK(error(head + R"({"streamline_density": 0}})").find("density") != std::string::npos);

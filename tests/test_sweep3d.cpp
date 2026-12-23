@@ -112,6 +112,43 @@ TEST_CASE("3D sweep: a sphere grows with its doublet") {
     CHECK(rows[3][2] == "stagnation");
 }
 
+TEST_CASE("3D sweep and CSV: a solid body at an angle") {
+    Scene scene;
+    scene.elements = {UniformFlow{}, Body{}};
+    CHECK(parameterName(scene, {1, 0}) == "#2 Body: Incidence");
+    SweepRun run(scene, {1, 0}, pfl::sweepValues(-10.0 * k_degree, 10.0 * k_degree, 3));
+    while (!run.done()) run.step();
+    REQUIRE(run.samples().size() == 3);
+    for (const SweepSample& sample : run.samples()) {
+        REQUIRE(sample.bodies.size() == 1);
+        const SweepBody& b = sample.bodies[0];
+        CHECK(b.element == std::optional<std::size_t>(1));
+        CHECK(b.loads.alpha == Approx(sample.value));
+        CHECK(std::abs(b.loads.lift) < 1e-10);
+        CHECK(length(b.rear - b.front) == Approx(2.4));
+        CHECK(sample.stagnationPoints.size() == 2);
+    }
+    CHECK(run.samples()[2].bodies[0].loads.moment > 0.05);
+    CHECK(run.samples()[0].bodies[0].loads.moment == Approx(-run.samples()[2].bodies[0].loads.moment));
+
+    const auto rows = parse(sweepCsv(run.samples()));
+    REQUIRE(rows.size() == 1 + 3 * 3);
+    CHECK(rows[7].size() == rows[0].size());
+    CHECK(rows[7][2] == "solid");
+    CHECK(rows[7][3] == "2");
+    CHECK(number(rows[7][4]) == Approx(10.0));
+    CHECK(number(rows[7][7]) == run.samples()[2].bodies[0].loads.moment);
+
+    const FlowModel model = buildFlowModel(scene);
+    const auto surface = parse(surfaceCsv(model, {}));
+    REQUIRE(surface.size() == 1 + 16 * 24);
+    CHECK(surface[1][0] == "solid");
+    CHECK(surface[1][1] == "2");
+    CHECK(number(surface[1][8]) > 0.5); // at the nose
+    const Vec3 inside{0.0, 0.0, 0.0};
+    CHECK_FALSE(model.field.inDomain(inside));
+}
+
 TEST_CASE("3D CSV: field, slice, lines, surfaces and wing loads hold the numbers of the flow") {
     Scene scene = sphereScene();
     scene.elements.push_back(SymmetryPlane{{0.0, 0.0, -1.5}, {}});

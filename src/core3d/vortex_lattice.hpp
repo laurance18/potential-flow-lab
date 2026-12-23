@@ -14,7 +14,7 @@
 // quarters of each panel's chord and half way in the angle j pi / N across it. The quarter and
 // three-quarter points give a flat plate its exact 2D lift for any M, and the angles an elliptical wing
 // its exact induced drag up to the factor sin(d) / d, d = pi / 2N. All the wings of a scene are solved
-// together, with everything else in the flow and the images of the walls.
+// together, with the solid bodies, everything else in the flow and the images of the walls (surface_solver.hpp).
 //
 // The velocity of a straight vortex of strength Gamma from p1 to p2, with a = p - p1, b = p - p2:
 //     V = Gamma / (4 pi) (a x b) (|a| + |b|) / (|a| |b| (|a| |b| + a . b)),
@@ -35,7 +35,6 @@
 #include "core3d/vec3.hpp"
 
 #include <cstddef>
-#include <functional>
 #include <vector>
 
 namespace pfl::flow3d {
@@ -96,9 +95,11 @@ VortexLattice mirrored(const VortexLattice& lattice, const SymmetryPlane& wall);
 // wing is its own image in a wall down its middle.
 bool coincide(const VortexLattice& a, const VortexLattice& b, double tolerance);
 
-// Finds and sets the strengths of every lattice. The wings come first, wing i with index i; their images follow.
-// `others` is the velocity of the rest of the flow.
-void solveLattices(std::vector<VortexLattice>& lattices, std::size_t wings, const std::function<Vec3(Vec3)>& others);
+// For the solution (surface_solver.hpp). Adds to `row`, one number per ring, the velocity along n at p of every ring of
+// `lattice` with unit strength.
+void addInfluence(const VortexLattice& lattice, Vec3 p, Vec3 n, double* row);
+// Sets the ring strengths and the vortices that follow from them.
+void setStrengths(VortexLattice& lattice, std::vector<double> circulation);
 
 // --- What the wings do -----------------------------------------------------------------------
 
