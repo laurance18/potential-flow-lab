@@ -454,7 +454,7 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
         under = i;
     }
     std::vector<HandleShape> handles;
-    if (content.controls) handles = collectHandles(scene, content.selected, arrow, onScreen);
+    if (content.handles) handles = collectHandles(scene, content.selected, arrow, onScreen);
     std::optional<std::size_t> handle;
     if (hovered && !under) {
         const auto hit = std::ranges::find_if(handles, [&](const HandleShape& h) { return distanceToSegment(io.MousePos, h.a, h.b) <= h.reach; });
@@ -526,7 +526,7 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
     }
 
     // The handles, where they are now that the mouse has moved them.
-    if (content.controls) {
+    if (content.handles) {
         for (const HandleShape& h : collectHandles(scene, content.selected, arrow, onScreen)) {
             const bool lit = state.drag ? state.drag->moved && sameHandle(*state.drag, h.drag) : handle && sameHandle(handles[*handle].drag, h.drag);
             const ImU32 colour = lit ? k_selectedColor : fadeColor(h.colour, 0.85f);
@@ -614,7 +614,7 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
         drawCentredText(dl, ImVec2(pos.x + 0.5f * size.x, middle + 1.5f * ImGui::GetFontSize()), k_labelColor,
                         "Add a uniform flow and a doublet or a wing with the toolbar on the left, or pick a scene from the Examples menu.");
     }
-    if (content.controls) drawViewButtons(pos, scene, aspect);
+    if (content.viewButtons) drawViewButtons(pos, scene, aspect);
     ImGui::End();
     return result;
 }

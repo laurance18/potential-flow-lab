@@ -8,6 +8,7 @@ pfl_embed_resources(pfl_docs
 add_library(pfl_ui STATIC
     style.hpp style.cpp
     main_menu.hpp main_menu.cpp
+    menu_status.hpp menu_status.cpp
     elements_menu.hpp elements_menu.cpp
     toolbar.hpp toolbar.cpp
     parameter_dialog.hpp parameter_dialog.cpp

@@ -2,7 +2,9 @@
 // app2d.cpp; the two share the window, the file dialogs and the Help windows.
 #include "app/app_mode.hpp"
 #include "app/app_window.hpp"
+#include "app/performance_meter.hpp"
 #include "app/platform_win32.hpp"
+#include "app/recording.hpp"
 #include "core/history.hpp"
 #include "core3d/dye.hpp"
 #include "core3d/mesh.hpp"
@@ -18,6 +20,7 @@
 #include "ui/panels3d.hpp"
 #include "ui/status_bar.hpp"
 #include "ui/style.hpp"
+#include "ui/record_dialog.hpp"
 #include "ui/sweep_window3d.hpp"
 #include "ui/toolbar.hpp"
 #include "ui/viewport3d.hpp"
@@ -142,6 +145,11 @@ private:
     template <typename Text>
     void exportCsv(const char* suffix, const Text& text);
     void notify(std::string notice);
+    void requestRecording(const RecordSettings& settings);
+    // Sets `dt` to the animation's while recording. Returns whether this frame goes into the video.
+    bool advanceRecording(double& dt);
+    void captureVideoFrame();
+    void finishRecording();
     void runBatchStep();
 
     // Per-frame work.
@@ -198,6 +206,10 @@ private:
     bool m_fitCamera = false; // show the whole region once the size of the view is known
     HelpWindow m_help;
     SweepWindow m_sweep;
+    RecordDialog m_recordDialog{true};
+    std::optional<Recording> m_recording; // of the 3D view
+    bool m_showPerformance = true;        // View > Performance stats
+    PerformanceMeter m_performance;
     std::string m_notice;
     double m_noticeUntil = 0.0;
     DiscardingAction m_pendingAction = DiscardingAction::None;
@@ -225,10 +237,6 @@ App3D::~App3D() {
 }
 
 bool App3D::init() {
-    if (m_commandLine.exportVideo) {
-        showErrorMessage(m_window, "Command line", "3D scenes cannot be exported with --export-video yet.");
-        return false;
-    }
     std::string error;
     if (!m_renderer.init(error)) {
         showFatalError("Potential Flow Lab - shader error", error);
@@ -266,12 +274,15 @@ void App3D::frame(double dt) {
     const bool visible = m_renderer.resize(static_cast<int>(m_viewSize.x * fbScale.x), static_cast<int>(m_viewSize.y * fbScale.y));
     const bool capturing = m_imagePath || m_commandLine.batch();
     if (!m_appWindow.beginUi(capturing)) return;
+    const bool videoFrame = m_recording && advanceRecording(dt);
 
     // A playing sweep moves its parameter before anything is drawn.
     if (m_sweep.advance(m_scene, dt)) sceneEdited();
 
     // --- UI -------------------------------------------------------------------------------
     const double aspect = m_viewSize.y > 0.0f ? static_cast<double>(m_viewSize.x) / m_viewSize.y : 1.4;
+    // Not in command-line exports: nothing is watching, and the counters take a moment to start.
+    m_performance.update(m_showPerformance && !m_commandLine.batch());
     const MenuState menuState{.canUndo = m_history.canUndo() || m_uncommitted,
                               .canRedo = m_history.canRedo() && !m_uncommitted,
                               .canReloadShaders = shaderHotReloadAvailable(),
@@ -280,7 +291,9 @@ void App3D::frame(double dt) {
                               .hasSurfaces = !m_bodies.empty() || !m_model.wingLoads.empty(),
                               .hasWingLoads = !m_model.wingLoads.empty(),
                               .aspect = aspect,
-                              .notice = glfwGetTime() < m_noticeUntil ? m_notice : std::string()};
+                              .status = {.performance = m_performance.stats(),
+                                         .recording = m_recording ? std::optional(m_recording->progress()) : std::nullopt,
+                                         .notice = glfwGetTime() < m_noticeUntil ? m_notice : std::string()}};
     const MenuActions actions = drawMenuBar(m_scene, menuState);
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -310,7 +323,8 @@ void App3D::frame(double dt) {
                                   .loadingScale = m_scene.view.showWings ? m_loadingScale : 0.0,
                                   .negativeLoading = m_negativeLoading,
                                   .selected = capturing ? std::nullopt : m_selected,
-                                  .controls = !capturing};
+                                  .handles = !capturing,
+                                  .viewButtons = !capturing && !m_recording};
     const ViewportResult view = drawViewport(m_viewPos, m_viewSize, m_scene, m_model, content, m_viewport);
     m_probe = view.probe;
     if (view.clicked) {
@@ -341,7 +355,10 @@ void App3D::frame(double dt) {
     }
 
     handleMenu(actions);
-    if (m_sweep.draw(m_scene, m_selected)) exportCsv("_sweep.csv", [this] { return sweepCsv(m_sweep.samples()); });
+    const ImVec2 recordedPixels(m_viewSize.x * fbScale.x, m_viewSize.y * fbScale.y);
+    if (const std::optional<RecordSettings> settings = m_recordDialog.draw(recordedPixels)) requestRecording(*settings);
+    // The sweep window floats over the view, so a video goes on without it.
+    if (!m_recording && m_sweep.draw(m_scene, m_selected)) exportCsv("_sweep.csv", [this] { return sweepCsv(m_sweep.samples()); });
     m_help.draw();
     if (m_confirmDiscard) {
         openDiscardChangesDialog();
@@ -363,6 +380,7 @@ void App3D::frame(double dt) {
 
     // The back buffer now holds this frame; exports read it before it is swapped.
     captureIfDue();
+    if (videoFrame) captureVideoFrame();
     runBatchStep();
 }
 
@@ -401,6 +419,9 @@ void App3D::handleMenu(const MenuActions& actions) {
     }
     if (actions.sliceChanged) sliceEdited();
     if (actions.sweep) m_sweep.open();
+    if (actions.record) m_recordDialog.open(m_sweep.description(m_scene));
+    if (actions.stopRecording) finishRecording();
+    if (actions.togglePerformance) m_showPerformance = !m_showPerformance;
     if (actions.helpGuide) m_help.openGuide("3D flows");
     if (actions.helpAbout) m_help.openAbout();
     if (actions.reloadShaders) {
@@ -631,6 +652,50 @@ void App3D::notify(std::string notice) {
     m_noticeUntil = glfwGetTime() + k_noticeSeconds;
 }
 
+void App3D::requestRecording(const RecordSettings& settings) {
+    const bool gif = settings.format == VideoFormat::Gif;
+    const std::optional<std::filesystem::path> path = showSaveVideoDialog(m_window, suggestedExportPath(gif ? ".gif" : ".mp4"), gif);
+    if (path) m_recording.emplace(settings, *path, k_captureDelayFrames, false);
+}
+
+bool App3D::advanceRecording(double& dt) {
+    const Recording::Tick tick = m_recording->tick(dt);
+    const RecordSettings& settings = m_recording->settings();
+    if (tick.first && settings.restart) {
+        m_respawnParticles = true;
+        m_dye.clear();
+    }
+    if (tick.first && settings.sweep) m_sweep.playOnce(m_recording->length());
+    if (tick.capture && settings.turn && !tick.first) m_scene.view.camera.azimuth += 2.0 * std::numbers::pi / frameCount(settings);
+    return tick.capture;
+}
+
+void App3D::captureVideoFrame() {
+    int width = 0;
+    int height = 0;
+    std::string error;
+    std::vector<std::uint8_t> pixels = m_appWindow.readPixels(m_viewPos, m_viewSize, width, height, error);
+    if (m_recording->add(std::move(pixels), width, height, error)) finishRecording();
+}
+
+// Ends the recording (finished, stopped, or failed) and closes the file.
+void App3D::finishRecording() {
+    if (!m_recording) return;
+    const RecordingResult result = m_recording->finish();
+    m_recording.reset();
+    if (result.settings.sweep) m_sweep.stop();
+    if (!result.problem.empty()) {
+        if (m_commandLine.batch()) {
+            logMessage("Could not record the video " + result.path.string() + ": " + result.problem);
+            m_exitCode = 1;
+        } else {
+            showErrorMessage(m_window, "Recording", result.problem);
+        }
+    } else if (result.saved && !m_commandLine.batch()) {
+        notify(std::format("Saved {} ({:.1f} s)", result.path.filename().string(), result.seconds));
+    }
+}
+
 void App3D::exportImage() {
     m_imagePath = showSavePngDialog(m_window, suggestedExportPath(".png"));
     m_captureDelay = k_captureDelayFrames;
@@ -655,7 +720,13 @@ void App3D::captureIfDue() {
 }
 
 void App3D::runBatchStep() {
-    if (!m_commandLine.batch() || ++m_batchFrames != k_batchWarmupFrames) return;
+    if (!m_commandLine.batch() || m_recording) return;
+    if (m_batchFrames >= k_batchWarmupFrames) { // all is exported, and the video, if any, recorded
+        m_quitConfirmed = true;
+        glfwSetWindowShouldClose(m_window, GLFW_TRUE);
+        return;
+    }
+    if (++m_batchFrames < k_batchWarmupFrames) return;
     const auto run = [this](const std::optional<std::filesystem::path>& path, const char* what, const auto& write) {
         std::string error;
         if (!path || write(*path, error)) return;
@@ -669,8 +740,7 @@ void App3D::runBatchStep() {
     run(m_commandLine.exportField, "field data", text([this] { return fieldCsv(m_model, m_scene.view.box, k_exportNodes); }));
     run(m_commandLine.exportLines, "lines", text([this] { return linesCsv(m_model, m_streamlines); }));
     run(m_commandLine.exportSurface, "surfaces", text([this] { return surfaceCsv(m_model, m_bodies); }));
-    m_quitConfirmed = true;
-    glfwSetWindowShouldClose(m_window, GLFW_TRUE);
+    if (m_commandLine.exportVideo) m_recording.emplace(exportVideoSettings(m_commandLine), *m_commandLine.exportVideo, 0, true);
 }
 
 // Flow time per second on screen: at the typical speed a particle crosses the box in k_crossingSeconds.

@@ -340,6 +340,8 @@ void drawViewMenu(Scene& scene, const MenuState& state, MenuActions& actions) {
     if (ImGui::MenuItem("Top (x, y)")) setStandardView(view, StandardView::Top, state.aspect);
     ImGui::Separator();
 
+    if (ImGui::MenuItem("Performance stats", "Ctrl+Shift+F", state.status.performance.has_value())) actions.togglePerformance = true;
+    ImGui::SetItemTooltip("Frame rate, frame time and GPU load at the right end of the menu bar.");
     if (ImGui::MenuItem("Parameter sweep...", nullptr, false, !scene.elements.empty())) actions.sweep = true;
     ImGui::SetItemTooltip("Move one parameter through a range: watch the flow follow, or plot the lift, drag and pressure against it.");
     if (ImGui::BeginMenu("Region shown")) {
@@ -435,6 +437,7 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, route)) actions.save = true;
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, route)) actions.saveAs = true;
     if (ImGui::Shortcut(ImGuiKey_F1, route)) actions.helpGuide = true;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F, route)) actions.togglePerformance = true;
     if (state.canReloadShaders && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, route)) actions.reloadShaders = true;
     // Not while a dialog or menu is open; a text field being edited takes Ctrl+Z for itself.
     if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
@@ -462,6 +465,13 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
         data("Export streamlines (CSV)...", state.hasLines, actions.exportLines, "The points of every streamline, with the speed and Cp.");
         data("Export surfaces (CSV)...", state.hasSurfaces, actions.exportSurface, "Points on every body with their speed and Cp, and the ΔCp of every panel of the wings.");
         data("Export wing loads (CSV)...", state.hasWingLoads, actions.exportWingLoads, "The lift along the span of every wing, with its C_L, C_Di and C_m.");
+        ImGui::Separator();
+        if (state.status.recording) {
+            if (ImGui::MenuItem("Stop recording")) actions.stopRecording = true;
+        } else if (ImGui::MenuItem("Record animation (MP4, GIF)...")) {
+            actions.record = true;
+        }
+        ImGui::SetItemTooltip("Save the moving 3D view as a video or an animated GIF.");
         ImGui::Separator();
         if (ImGui::MenuItem("Clear All", nullptr, false, !scene.elements.empty() || !scene.rakes.empty())) actions.clearAll = true;
         ImGui::Separator();
@@ -492,11 +502,7 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
         if (ImGui::MenuItem("About Potential Flow Lab...")) actions.helpAbout = true;
         ImGui::EndMenu();
     }
-    if (!state.notice.empty()) {
-        const float width = ImGui::CalcTextSize(state.notice.c_str()).x + 2.0f * ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - width);
-        ImGui::TextDisabled("%s", state.notice.c_str());
-    }
+    if (drawMenuStatus(state.status)) actions.stopRecording = true;
     ImGui::EndMainMenuBar();
     return actions;
 }

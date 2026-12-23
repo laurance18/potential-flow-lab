@@ -1,9 +1,9 @@
 // app2d.cpp: the 2D mode: its scene, its menus and panels, and what it works out and draws every frame.
 #include "app/app_mode.hpp"
 #include "app/app_window.hpp"
-#include "app/gpu_monitor_win32.hpp"
+#include "app/performance_meter.hpp"
 #include "app/platform_win32.hpp"
-#include "app/video_recorder.hpp"
+#include "app/recording.hpp"
 #include "core/dye.hpp"
 #include "core/history.hpp"
 #include "core/parameters.hpp"
@@ -41,7 +41,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cwctype>
 #include <filesystem>
 #include <format>
 #include <iterator>
@@ -75,12 +74,9 @@ constexpr int k_exportColumns = 201;
 constexpr int k_captureDelayFrames = 3;
 // Command-line exports: frames drawn first, so the plot layout and streamlines have settled.
 constexpr int k_batchWarmupFrames = 6;
-constexpr double k_batchVideoSeconds = 6.0; // --export-video without --video-seconds
 
 // Sweep export: steps computed in each frame for at most this long, so the window stays responsive.
 constexpr double k_sweepFrameBudget = 0.03;
-// The frame rate in the menu bar is averaged over this long.
-constexpr double k_fpsWindow = 0.5;
 // A notice at the right end of the menu bar (a file saved) shows this long.
 constexpr double k_noticeSeconds = 6.0;
 
@@ -203,11 +199,9 @@ private:
 
     // Recording.
     void requestRecording(const RecordSettings& settings);
-    void startBatchRecording();
     bool advanceRecordingClock(double& dt);
     void captureVideoFrame();
-    void finishRecording(std::string problem = {});
-    std::optional<RecordingProgress> recordingProgress() const;
+    void finishRecording();
 
     // Per-frame work after the UI.
     void updateStreamlines();
@@ -217,8 +211,6 @@ private:
     double animationTimeScale(const Rect& view) const;
     bool particlesVisible() const;
     StatusInfo statusInfo() const;
-    void updatePerformance();
-    std::optional<PerformanceStats> performanceStats() const;
 
     AppWindow& m_appWindow;
     GLFWwindow* m_window;
@@ -253,13 +245,8 @@ private:
     HelpWindow m_help;
     std::string m_notice;
     double m_noticeUntil = 0.0; // glfwGetTime() when the notice goes away
-    // View > Performance stats: frame rate over the last k_fpsWindow, and the GPU load (read only
-    // while shown).
-    bool m_showPerformance = true;
-    std::unique_ptr<GpuMonitor> m_gpuMonitor;
-    double m_fpsStart = 0.0;
-    int m_fpsFrames = 0;
-    double m_fps = 0.0;
+    bool m_showPerformance = true; // View > Performance stats
+    PerformanceMeter m_performance;
     PlotViewResult m_plot; // plot geometry from the latest frame
     ImVec2 m_plotWindowPos{0.0f, 0.0f};  // the plot window (axes included), for image export
     ImVec2 m_plotWindowSize{0.0f, 0.0f};
@@ -304,18 +291,7 @@ private:
     };
     std::optional<ImageCapture> m_imageCapture;
 
-    // A recording in progress: frames of the plot go to the encoder thread (video_recorder.hpp).
-    struct Recording {
-        RecordSettings settings;
-        std::filesystem::path path;
-        int delayFrames = k_captureDelayFrames; // before the first frame, so no menu or dialog shows
-        bool started = false;
-        double clock = 0.0; // screen time not yet turned into video frames
-        int frames = 0;     // recorded so far
-        VideoSize capture;  // size of the first frame; every frame must match it
-        std::unique_ptr<VideoRecorder> recorder; // created with the first frame
-    };
-    std::optional<Recording> m_recording;
+    std::optional<Recording> m_recording; // of the plot
 
     // A sweep CSV export in progress, computed a few steps per frame.
     struct SweepExport {
@@ -420,13 +396,14 @@ void App::frame(double dt) {
         sceneEdited(true);
     }
 
-    updatePerformance();
+    // Not in command-line exports: nothing is watching, and the counters take a moment to start.
+    m_performance.update(m_showPerformance && !m_commandLine.batch());
     const MainMenuState menuState{.canReloadShaders = shaderHotReloadAvailable(),
                                   .parameterPanel = m_showParameters,
-                                  .performance = performanceStats(),
+                                  .performance = m_performance.stats(),
                                   .canUndo = m_history.canUndo() || m_uncommitted,
                                   .canRedo = m_history.canRedo() && !m_uncommitted,
-                                  .recording = recordingProgress(),
+                                  .recording = m_recording ? std::optional(m_recording->progress()) : std::nullopt,
                                   .notice = glfwGetTime() < m_noticeUntil ? m_notice : std::string()};
     const MainMenuActions actions = drawMainMenu(m_scene, m_scene.plot, menuState);
 
@@ -561,31 +538,6 @@ void App::frame(double dt) {
     runBatchStep();
 }
 
-void App::updatePerformance() {
-    if (m_showPerformance && !m_commandLine.batch() && !m_gpuMonitor) m_gpuMonitor = std::make_unique<GpuMonitor>();
-    const double now = glfwGetTime();
-    ++m_fpsFrames;
-    if (now - m_fpsStart >= k_fpsWindow) {
-        m_fps = m_fpsStart > 0.0 ? m_fpsFrames / (now - m_fpsStart) : 0.0;
-        m_fpsStart = now;
-        m_fpsFrames = 0;
-    }
-}
-
-std::optional<PerformanceStats> App::performanceStats() const {
-    // Not in command-line exports: nothing is watching, and the counters take a moment to start.
-    if (!m_showPerformance || m_commandLine.batch()) return std::nullopt;
-    PerformanceStats stats{.fps = m_fps, .frameMs = m_fps > 0.0 ? 1000.0 / m_fps : 0.0};
-    if (m_gpuMonitor) {
-        if (const std::optional<GpuReading> gpu = m_gpuMonitor->latest()) {
-            stats.gpuPercent = gpu->totalPercent;
-            stats.gpuAppPercent = gpu->processPercent;
-            if (gpu->processMemoryMB > 0.0) stats.gpuMemoryMB = gpu->processMemoryMB;
-        }
-    }
-    return stats;
-}
-
 void App::handleMenu(const MainMenuActions& actions) {
     if (actions.quit) request(DiscardingAction::Quit);
     if (actions.startScreen) request(DiscardingAction::StartScreen);
@@ -612,10 +564,7 @@ void App::handleMenu(const MainMenuActions& actions) {
         m_showParameters = !m_showParameters;
         if (!m_showParameters && !m_recording) m_parameterPanel.stop();
     }
-    if (actions.togglePerformance) {
-        m_showPerformance = !m_showPerformance;
-        if (!m_showPerformance) m_gpuMonitor.reset();
-    }
+    if (actions.togglePerformance) m_showPerformance = !m_showPerformance;
     if (actions.verify) m_verification.open();
     if (actions.helpGuide) m_help.openGuide();
     if (actions.helpConventions) m_help.openConventions();
@@ -1147,117 +1096,45 @@ void App::requestRecording(const RecordSettings& settings) {
     const bool gif = settings.format == VideoFormat::Gif;
     const std::optional<std::filesystem::path> path =
         showSaveVideoDialog(m_window, suggestedExportPath(gif ? ".gif" : ".mp4"), gif);
-    if (path) m_recording = Recording{.settings = settings, .path = *path};
+    if (path) m_recording.emplace(settings, *path, k_captureDelayFrames, false);
 }
 
-// --export-video: a GIF if the name ends in .gif, else an MP4, recorded from the first frame on.
-void App::startBatchRecording() {
-    const std::filesystem::path& path = *m_commandLine.exportVideo;
-    std::wstring extension = path.extension().wstring();
-    for (wchar_t& c : extension) c = static_cast<wchar_t>(std::towlower(c));
-    RecordSettings settings;
-    settings.format = extension == L".gif" ? VideoFormat::Gif : VideoFormat::Mp4;
-    settings.fps = m_commandLine.videoFps.value_or(settings.format == VideoFormat::Gif ? 20 : 30);
-    settings.seconds = m_commandLine.videoSeconds.value_or(k_batchVideoSeconds);
-    m_recording = Recording{.settings = settings, .path = path, .delayFrames = 0};
-}
-
-// While recording, the animation advances exactly 1/fps per video frame, so the video plays at the
-// right speed however fast or unevenly the screen draws. The screen usually draws faster than the
-// video's frame rate: the frames in between hold the animation still (dt = 0). In batch mode every
-// frame goes into the video. Returns whether this frame does.
+// Sets `dt` to the animation's while recording. Returns whether this frame goes into the video.
 bool App::advanceRecordingClock(double& dt) {
-    Recording& r = *m_recording;
-    if (r.delayFrames > 0) {
-        --r.delayFrames;
-        return false;
+    const Recording::Tick tick = m_recording->tick(dt);
+    if (tick.first && m_recording->settings().restart) {
+        m_respawnParticles = true;
+        m_trailRenderer->clear();
+        m_dye.clear();
     }
-    const double step = 1.0 / r.settings.fps;
-    if (!r.started) {
-        r.started = true;
-        r.clock = step; // the first frame goes in
-        if (r.settings.restart) {
-            m_respawnParticles = true;
-            m_trailRenderer->clear();
-            m_dye.clear();
-        }
-        if (r.settings.sweep) m_parameterPanel.playOnce(frameCount(r.settings) * step);
-    }
-    if (m_commandLine.batch()) {
-        dt = step;
-        return true;
-    }
-    r.clock += dt;
-    if (r.clock < step) {
-        dt = 0.0;
-        return false;
-    }
-    r.clock = std::min(r.clock - step, step); // a slow screen catches up one frame at a time
-    dt = step;
-    return true;
+    if (tick.first && m_recording->settings().sweep) m_parameterPanel.playOnce(m_recording->length());
+    return tick.capture;
 }
 
 void App::captureVideoFrame() {
-    Recording& r = *m_recording;
     int width = 0;
     int height = 0;
     std::string error;
     std::vector<std::uint8_t> pixels = readPlotPixels(width, height, error);
-    if (pixels.empty()) {
-        finishRecording(error);
-        return;
-    }
-    if (!r.recorder) { // the first frame: the video size is known now
-        r.capture = {width, height};
-        auto recorder = std::make_unique<VideoRecorder>();
-        if (!recorder->start(r.path, r.settings.format, r.capture, videoSize(width, height, r.settings), r.settings.fps,
-                             error)) {
-            finishRecording(error);
-            return;
-        }
-        r.recorder = std::move(recorder);
-    }
-    if (width != r.capture.width || height != r.capture.height) {
-        finishRecording(std::format("The window changed size, so the recording stopped after {:.1f} s. The video "
-                                    "up to then is saved in {}.",
-                                    static_cast<double>(r.frames) / r.settings.fps, r.path.filename().string()));
-        return;
-    }
-    if (!r.recorder->addFrame(std::move(pixels))) {
-        finishRecording(); // the recorder says what went wrong
-        return;
-    }
-    if (++r.frames >= frameCount(r.settings)) finishRecording();
+    if (m_recording->add(std::move(pixels), width, height, error)) finishRecording();
 }
 
-// Ends the recording (finished, stopped, or failed with `problem`) and closes the file.
-void App::finishRecording(std::string problem) {
+// Ends the recording (finished, stopped, or failed) and closes the file.
+void App::finishRecording() {
     if (!m_recording) return;
-    Recording r = std::move(*m_recording);
+    const RecordingResult result = m_recording->finish();
     m_recording.reset();
-    if (r.settings.sweep) m_parameterPanel.stop();
-    std::string error;
-    if (r.recorder && !r.recorder->finish(error)) problem = error;
-    if (!r.recorder && problem.empty()) return; // stopped before the first frame: no file
-
-    if (m_commandLine.batch()) {
-        if (!problem.empty()) {
-            logMessage("Could not record the video " + r.path.string() + ": " + problem);
+    if (result.settings.sweep) m_parameterPanel.stop();
+    if (!result.problem.empty()) {
+        if (m_commandLine.batch()) {
+            logMessage("Could not record the video " + result.path.string() + ": " + result.problem);
             m_exitCode = 1;
+        } else {
+            showErrorMessage(m_window, "Recording", result.problem);
         }
-    } else if (!problem.empty()) {
-        showErrorMessage(m_window, "Recording", problem);
-    } else {
-        showNotice(std::format("Saved {} ({:.1f} s)", r.path.filename().string(),
-                               static_cast<double>(r.frames) / r.settings.fps));
+    } else if (result.saved && !m_commandLine.batch()) {
+        showNotice(std::format("Saved {} ({:.1f} s)", result.path.filename().string(), result.seconds));
     }
-}
-
-std::optional<RecordingProgress> App::recordingProgress() const {
-    if (!m_recording) return std::nullopt;
-    const RecordSettings& s = m_recording->settings;
-    return RecordingProgress{.seconds = static_cast<double>(m_recording->frames) / s.fps,
-                             .total = static_cast<double>(frameCount(s)) / s.fps};
 }
 
 void App::runBatchStep() {
@@ -1279,7 +1156,7 @@ void App::runBatchStep() {
     run(m_commandLine.exportLines, "lines", &App::writeLinesCsv);
     run(m_commandLine.exportSurface, "surface Cp", &App::writeSurfaceCsv);
     m_batchExported = true;
-    if (m_commandLine.exportVideo) startBatchRecording();
+    if (m_commandLine.exportVideo) m_recording.emplace(exportVideoSettings(m_commandLine), *m_commandLine.exportVideo, 0, true);
 }
 
 StatusInfo App::statusInfo() const {

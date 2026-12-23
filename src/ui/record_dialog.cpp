@@ -92,7 +92,7 @@ std::optional<RecordSettings> RecordDialog::draw(ImVec2 plotPixels) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("Of the plot as shown on screen. Smaller GIFs load faster.");
+    ImGui::SetItemTooltip("Of the %s as shown on screen. Smaller GIFs load faster.", m_view3d ? "view" : "plot");
     const int width = static_cast<int>(std::lround(plotPixels.x));
     const int height = static_cast<int>(std::lround(plotPixels.y));
     const VideoSize size = videoSize(width, height, r);
@@ -106,14 +106,20 @@ std::optional<RecordSettings> RecordDialog::draw(ImVec2 plotPixels) {
     const std::string sweepLabel = m_sweep.empty() ? std::string("Play the parameter sweep") : "Sweep " + m_sweep;
     ImGui::Checkbox(sweepLabel.c_str(), &r.sweep);
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip(m_sweep.empty() ? "Set up a sweep in the Parameters panel (View → Parameters) first."
+    ImGui::SetItemTooltip("%s", m_sweep.empty() ? m_view3d ? "Set up a sweep in View → Parameter sweep first."
+                                                          : "Set up a sweep in the Parameters panel (View → Parameters) first."
                                           : "Step the parameter once from From to To over the length of the video.");
+
+    if (m_view3d) {
+        ImGui::Checkbox("Turn the view once round", &r.turn);
+        ImGui::SetItemTooltip("Turn evenly about the vertical axis over the length of the video. A GIF loops without a jump.");
+    }
 
     ImGui::Spacing();
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.0f * s);
-    ImGui::TextDisabled("The plot is recorded as drawn, axes included. You can keep working while it records: "
-                        "drag elements or move sliders and the video shows it. The animation runs at the "
-                        "video's frame rate, so the video plays at the right speed even if the screen lags.");
+    ImGui::TextDisabled("%s You can keep working while it records: drag elements or change parameters and the video shows it. "
+                        "The animation runs at the video's frame rate, so the video plays at the right speed even if the screen lags.",
+                        m_view3d ? "The 3D view is recorded as drawn, without the view buttons." : "The plot is recorded as drawn, axes included.");
     ImGui::PopTextWrapPos();
 
     ImGui::Spacing();

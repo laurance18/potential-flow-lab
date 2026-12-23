@@ -521,7 +521,7 @@ length and frame rate:
 PotentialFlowLab.exe examples\lifting_cylinder.json --export-video lifting_cylinder.mp4 --video-seconds 10
 ```
 
-A 3D scene has the same options except `--export-video`; `--export-surface` writes its bodies and wings.
+A 3D scene has the same options; `--export-surface` writes its bodies and wings.
 
 ## 3D flows
 
@@ -659,7 +659,14 @@ view as shown, without the buttons. The File menu also exports the numbers as CS
 | Surfaces | Points on the bodies with their speed and Cp, and the ΔCp of each panel of the wings |
 | Wing loads | c_l, the chord and the circulation along the span, with C_L, C_Di, C_m and e of the wing |
 
-The 3D mode does not yet have thick wings or panel bodies, recordings or the physics checks window.
+### Recording
+
+**File → Record animation (MP4, GIF)...** records the moving 3D view, without its buttons, as in the 2D
+mode. It can play the parameter sweep once over the video, and **Turn the view once round** turns it evenly
+about the vertical axis; a GIF of that loops without a jump. **View → Performance stats** (Ctrl+Shift+F) shows
+the frame rate and the load of the graphics card.
+
+The 3D mode does not yet have thick wings or panel bodies, or the physics checks window.
 
 ## Verifying the physics
 

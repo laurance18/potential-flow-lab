@@ -6,6 +6,7 @@
 
 #include "core3d/scene.hpp"
 #include "core3d/streamlines.hpp"
+#include "ui/menu_status.hpp"
 
 #include <imgui.h>
 
@@ -26,7 +27,7 @@ struct MenuState {
     bool hasSurfaces = false;
     bool hasWingLoads = false;
     double aspect = 1.4; // of the view, for the standard views
-    std::string notice;  // at the right end of the bar
+    MenuStatus status;   // the right end of the bar
 };
 
 struct MenuActions {
@@ -49,6 +50,9 @@ struct MenuActions {
     bool viewChanged = false; // a setting in scene.view was edited (not the camera or the slice)
     bool sliceChanged = false;
     bool sweep = false; // open the parameter sweep
+    bool record = false;
+    bool stopRecording = false;
+    bool togglePerformance = false;
     bool helpGuide = false;
     bool helpAbout = false;
     bool reloadShaders = false;

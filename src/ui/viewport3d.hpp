@@ -27,7 +27,8 @@ struct ViewportContent {
     double loadingScale = 0.0;         // the ΔCp at the top of the wings' colour scale; 0 hides it
     bool negativeLoading = false;      // some ΔCp is below 0, so the scale goes down to -loadingScale
     std::optional<std::size_t> selected;
-    bool controls = true; // the view buttons; off while an image is saved
+    bool handles = true;     // those to drag; off, like the buttons, while an image is saved
+    bool viewButtons = true; // off while a video is recorded, too
 };
 
 // What the mouse holds from one frame to the next.

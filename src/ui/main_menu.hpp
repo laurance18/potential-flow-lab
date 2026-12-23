@@ -15,26 +15,13 @@
 
 #include "core/scene.hpp"
 #include "ui/elements_menu.hpp"
+#include "ui/menu_status.hpp"
 
 #include <cstddef>
 #include <optional>
 #include <string>
 
 namespace pfl {
-
-struct RecordingProgress {
-    double seconds = 0.0; // of video recorded so far
-    double total = 0.0;
-};
-
-// The performance readout at the right end of the bar (View → Performance stats).
-struct PerformanceStats {
-    double fps = 0.0;
-    double frameMs = 0.0;
-    std::optional<double> gpuPercent;     // the whole GPU, as in Task Manager
-    std::optional<double> gpuAppPercent;  // this program's share
-    std::optional<double> gpuMemoryMB;    // dedicated video memory this program uses
-};
 
 // What the menus show besides the scene.
 struct MainMenuState {
