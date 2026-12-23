@@ -246,6 +246,29 @@ void addWake(Mesh& mesh, const VortexLattice& lattice, const FlowField& field, c
     }
 }
 
+void addSlice(Mesh& mesh, const SliceGrid& grid, const std::function<Color(Vec3)>& color) {
+    const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (std::size_t row = 0; row < grid.rows; ++row) {
+        for (std::size_t column = 0; column < grid.columns; ++column) {
+            const Vec3 v = grid.velocities[grid.node(column, row)];
+            addVertex(mesh, grid.point(column, row), {}, isFinite(v) ? color(v) : 0);
+        }
+    }
+    const auto inFluid = [&](std::size_t node) { return isFinite(grid.velocities[node]); };
+    for (std::size_t row = 0; row + 1 < grid.rows; ++row) {
+        for (std::size_t column = 0; column + 1 < grid.columns; ++column) {
+            const std::size_t a = grid.node(column, row);
+            const std::size_t b = a + 1;
+            const std::size_t c = grid.node(column, row + 1);
+            const std::size_t d = c + 1;
+            if (!inFluid(a) || !inFluid(b) || !inFluid(c) || !inFluid(d)) continue;
+            const auto at = [first](std::size_t node) { return first + static_cast<std::uint32_t>(node); };
+            addTriangle(mesh, at(a), at(b), at(d));
+            addTriangle(mesh, at(a), at(d), at(c));
+        }
+    }
+}
+
 void addPolygon(Mesh& mesh, const std::vector<Vec3>& corners, Vec3 normal, Color color) {
     if (corners.size() < 3) return;
     const auto base = static_cast<std::uint32_t>(mesh.vertices.size());

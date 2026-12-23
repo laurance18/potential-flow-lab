@@ -139,6 +139,11 @@ std::optional<std::string> elementError(const SceneElement& element);
 
 // The point an element is drawn at; nullopt for a uniform flow, which has none.
 std::optional<Vec3> anchorPoint(const SceneElement& element);
+// Moves the element so that it is drawn at p. Nothing happens to a uniform flow.
+void moveTo(SceneElement& element, Vec3 p);
+
+// The direction an element is drawn with, for the user to turn; nullptr if it has none.
+Direction* elementDirection(SceneElement& element);
 
 // The gradient of the velocity, dV_i / dx_j. Symmetric (the flow is irrotational) and traceless (it
 // is incompressible), so six numbers hold it.

@@ -33,6 +33,7 @@ flow3d::Scene sampleScene() {
     wing.spanPanels = 18;
     scene.elements.push_back(wing);
     scene.view.showWakes = false;
+    scene.view.slice = {.show = true, .axis = flow3d::SliceAxis::Z, .position = 0.375, .quantity = flow3d::SliceQuantity::Disturbance};
     scene.view.box = {{-1.0, -2.0, -3.0}, {4.0, 5.0, 6.0}};
     scene.view.camera = {.target = {0.1, 0.2, 0.3}, .azimuth = 0.5, .elevation = -0.25, .distance = 7.5, .orthographic = true};
     scene.view.seeds = flow3d::SeedPattern::VerticalSheet;
@@ -94,6 +95,7 @@ TEST_CASE("3D scene: saving and loading gives the same scene") {
     CHECK(wing.spanPanels == saved.spanPanels);
     CHECK(s.view.showWings);
     CHECK_FALSE(s.view.showWakes);
+    CHECK(s.view.slice == scene.view.slice);
     CHECK(s.view.box == scene.view.box);
     CHECK(s.view.camera.target == scene.view.camera.target);
     CHECK(s.view.camera.azimuth == Approx(0.5));
@@ -134,6 +136,8 @@ TEST_CASE("3D scene: files that are wrong are refused with a reason") {
     CHECK(error(head + R"({"streamline_density": 100000}})").find("density") != std::string::npos);
     CHECK(error(head + R"({"camera": {"distance": 0}}})").find("camera") != std::string::npos);
     CHECK(error(head + R"({"streamline_seeds": "spiral"}})").find("spiral") != std::string::npos);
+    CHECK(error(head + R"({"slice": {"axis": "w"}}})").find("axis \"w\"") != std::string::npos);
+    CHECK(error(head + R"({"slice": {"quantity": "heat"}}})").find("heat") != std::string::npos);
 }
 
 TEST_CASE("2D and 3D scene files are told apart, and neither mode reads the other's") {

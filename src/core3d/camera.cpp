@@ -12,6 +12,7 @@ constexpr double k_maxElevation = 0.5 * std::numbers::pi;                   // s
 constexpr double k_minDistance = 1e-3;
 constexpr double k_maxDistance = 1e5;
 constexpr double k_zoomPerStep = 1.12;
+constexpr double k_leastTilt = 0.12; // sine of the smallest angle between a ray and an axis dragged along
 
 } // namespace
 
@@ -103,6 +104,43 @@ std::optional<ScreenPoint> project(const Camera& camera, Vec3 p, double width, d
     if (!camera.orthographic && depth <= 1e-3 * camera.distance) return std::nullopt;
     const double scale = height / camera.viewHeight() * (camera.orthographic ? 1.0 : camera.distance / depth);
     return ScreenPoint{0.5 * width + dot(d, camera.right()) * scale, 0.5 * height - dot(d, camera.up()) * scale};
+}
+
+Ray rayThrough(const Camera& camera, ScreenPoint at, double width, double height) {
+    const double scale = camera.viewHeight() / height;
+    const Vec3 offset = camera.right() * ((at.x - 0.5 * width) * scale) + camera.up() * ((0.5 * height - at.y) * scale);
+    if (camera.orthographic) return {camera.eye() + offset, -camera.backward()};
+    return {camera.eye(), normalized(offset - camera.backward() * camera.distance)};
+}
+
+double pixelSize(const Camera& camera, Vec3 p, double height) {
+    const double depth = camera.orthographic ? camera.distance : camera.distance - dot(p - camera.target, camera.backward());
+    return std::max(depth, 0.0) / camera.distance * camera.viewHeight() / height;
+}
+
+std::optional<double> alongAxis(const Ray& ray, Vec3 point, Vec3 axis) {
+    const Vec3 a = normalized(axis);
+    const double c = dot(a, ray.direction);
+    const double sine2 = 1.0 - c * c;
+    if (sine2 < k_leastTilt * k_leastTilt) return std::nullopt;
+    const Vec3 w = ray.origin - point;
+    return (dot(w, a) - c * dot(w, ray.direction)) / sine2;
+}
+
+Vec3 onViewPlane(const Camera& camera, const Ray& ray, Vec3 point) {
+    const Vec3 n = camera.backward();
+    return ray.origin + ray.direction * (dot(point - ray.origin, n) / dot(ray.direction, n));
+}
+
+Vec3 onSphere(const Ray& ray, Vec3 centre, double radius, Vec3 current) {
+    const double middle = dot(centre - ray.origin, ray.direction);
+    const Vec3 nearest = ray.origin + ray.direction * middle - centre;
+    const double inside = radius * radius - lengthSquared(nearest);
+    if (inside <= 0.0) return normalized(nearest, current);
+    const Vec3 step = ray.direction * std::sqrt(inside);
+    const Vec3 a = normalized(nearest - step, current);
+    const Vec3 b = normalized(nearest + step, current);
+    return dot(a, current) >= dot(b, current) ? a : b;
 }
 
 } // namespace pfl::flow3d

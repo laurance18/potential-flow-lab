@@ -37,7 +37,8 @@ struct MenuActions {
     bool undo = false;
     bool redo = false;
     bool clearAll = false;
-    bool viewChanged = false; // a setting in scene.view was edited (not the camera)
+    bool viewChanged = false; // a setting in scene.view was edited (not the camera or the slice)
+    bool sliceChanged = false;
     bool helpGuide = false;
     bool helpAbout = false;
     bool reloadShaders = false;
@@ -63,11 +64,19 @@ ElementsPanelResult drawElementsPanel(ImVec2 pos, ImVec2 size, Scene& scene, con
                                       std::span<const BodySurface> bodies, std::optional<std::size_t> selected,
                                       std::optional<std::size_t> reveal);
 
+// The flow at the point of the slice under the mouse.
+struct Probe {
+    Vec3 position;
+    Vec3 velocity;
+    std::optional<double> pressure; // Cp, with a free stream
+};
+
 struct StatusLine {
     std::size_t streamlines = 0;
     std::size_t stagnationPoints = 0;
     std::optional<double> wallLeakage; // largest |v . n| / |V| on the walls
     std::optional<double> wingLeakage; // ... and on the wings
+    std::optional<Probe> probe;
     std::vector<std::string> warnings;
 };
 void drawStatusLine(ImVec2 pos, ImVec2 size, const StatusLine& status);

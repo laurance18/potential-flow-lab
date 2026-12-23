@@ -5,7 +5,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <numbers>
 #include <sstream>
@@ -62,6 +64,26 @@ constexpr Example3D k_examples[] = {
     {"wing_formation.json", "Two wings in formation",
      "The rear wing flies in the upwash beside the other's tip vortex and needs less thrust, as birds in a V."},
 };
+
+constexpr std::array<std::pair<SliceAxis, const char*>, 3> k_sliceAxes = {{{SliceAxis::X, "x"}, {SliceAxis::Y, "y"}, {SliceAxis::Z, "z"}}};
+constexpr std::array<std::pair<SliceQuantity, const char*>, 3> k_sliceQuantities = {
+    {{SliceQuantity::Speed, "speed"}, {SliceQuantity::Pressure, "cp"}, {SliceQuantity::Disturbance, "disturbance"}}};
+
+// The name of `value` in one of the tables above.
+template <typename Value, std::size_t N>
+std::string nameOf(const std::array<std::pair<Value, const char*>, N>& names, Value value) {
+    return std::ranges::find(names, value, [](const auto& entry) { return entry.first; })->second;
+}
+
+// The value named by j[key], or `otherwise` without that key. Throws for a name that is not in the table.
+template <typename Value, std::size_t N>
+Value valueNamed(const std::array<std::pair<Value, const char*>, N>& names, const json& j, const char* key, Value otherwise) {
+    if (!j.contains(key)) return otherwise;
+    const std::string name = j.at(key).get<std::string>();
+    const auto known = std::ranges::find(names, name, [](const auto& entry) { return std::string(entry.second); });
+    if (known == names.end()) throw std::runtime_error(std::string("unknown ") + key + " \"" + name + "\"");
+    return known->first;
+}
 
 json directionToJson(json j, Direction d) {
     j["azimuth_deg"] = d.azimuth * k_degrees;
@@ -137,10 +159,6 @@ SceneElement elementFromJson(const json& j) {
 }
 
 json viewToJson(const ViewSettings& v) {
-    const char* seeds = "grid";
-    for (const auto& [value, name] : k_seedPatterns) {
-        if (value == v.seeds) seeds = name;
-    }
     return {{"x_min", v.box.min.x},
             {"x_max", v.box.max.x},
             {"y_min", v.box.min.y},
@@ -155,7 +173,7 @@ json viewToJson(const ViewSettings& v) {
               {"elevation_deg", v.camera.elevation * k_degrees},
               {"distance", v.camera.distance},
               {"orthographic", v.camera.orthographic}}},
-            {"streamline_seeds", seeds},
+            {"streamline_seeds", nameOf(k_seedPatterns, v.seeds)},
             {"streamline_density", v.density},
             {"sheet_offset", v.sheetOffset},
             {"streamlines", v.showStreamlines},
@@ -165,6 +183,11 @@ json viewToJson(const ViewSettings& v) {
             {"stagnation_points", v.showStagnationPoints},
             {"wings", v.showWings},
             {"wakes", v.showWakes},
+            {"slice",
+             {{"show", v.slice.show},
+              {"axis", nameOf(k_sliceAxes, v.slice.axis)},
+              {"position", v.slice.position},
+              {"quantity", nameOf(k_sliceQuantities, v.slice.quantity)}}},
             {"show_images", v.showImages},
             {"axes", v.showAxes}};
 }
@@ -185,11 +208,13 @@ ViewSettings viewFromJson(const json& j) {
     } else {
         v.camera.frame(v.box, 1.4);
     }
-    if (j.contains("streamline_seeds")) {
-        const std::string name = j.at("streamline_seeds").get<std::string>();
-        const auto known = std::ranges::find(k_seedPatterns, name, [](const auto& entry) { return std::string(entry.second); });
-        if (known == k_seedPatterns.end()) throw std::runtime_error("unknown streamline_seeds \"" + name + "\"");
-        v.seeds = known->first;
+    v.seeds = valueNamed(k_seedPatterns, j, "streamline_seeds", v.seeds);
+    if (j.contains("slice")) {
+        const json& s = j.at("slice");
+        v.slice.show = s.value("show", true);
+        v.slice.axis = valueNamed(k_sliceAxes, s, "axis", v.slice.axis);
+        v.slice.position = s.value("position", v.slice.position);
+        v.slice.quantity = valueNamed(k_sliceQuantities, s, "quantity", v.slice.quantity);
     }
     v.density = j.value("streamline_density", v.density);
     v.sheetOffset = j.value("sheet_offset", v.sheetOffset);
@@ -218,6 +243,7 @@ void checkView(const ViewSettings& v) {
     if (v.density < 1 || v.density > k_maxDensity || !std::isfinite(v.sheetOffset)) {
         throw std::runtime_error("streamline_density must be from 1 to " + std::to_string(k_maxDensity) + " and sheet_offset finite");
     }
+    if (!std::isfinite(v.slice.position)) throw std::runtime_error("the slice's position must be finite");
 }
 
 std::optional<std::string> readFile(const std::filesystem::path& path) {

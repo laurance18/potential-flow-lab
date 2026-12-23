@@ -61,6 +61,9 @@ constexpr Color k_wakeColor = rgba(255, 176, 70);
 constexpr double k_wakeRadius = 0.0014;     // of the strongest trailing vortex, in box diagonals
 constexpr double k_wingLineOffset = 0.0004; // box diagonals
 constexpr double k_negativeShare = 0.02;    // of that area with ΔCp < 0 before the scale goes below 0
+constexpr int k_sliceNodes = 161;           // along the longer side of the slice
+constexpr unsigned k_sliceAlpha = 215;      // so that what is behind it shows faintly
+constexpr double k_sliceFastShare = 0.005;  // of the slice that may be faster than the end of its Cp scale
 constexpr double k_loadingShare = 0.95;     // of the wings' area whose ΔCp fits on the colour scale
 
 constexpr int k_captureDelayFrames = 3; // so no menu or dialog is in a saved picture
@@ -94,6 +97,7 @@ private:
     void addElement(ElementKind kind);
     void removeElement(std::size_t index);
     void sceneEdited();
+    void sliceEdited();
     void commitEdit();
     void undo();
     void redo();
@@ -110,6 +114,7 @@ private:
     // Per-frame work.
     void updateFlow();
     void buildMeshes();
+    void updateSlice();
     void renderScene(double dt);
     StatusLine statusLine() const;
     double animationTimeScale() const;
@@ -131,6 +136,10 @@ private:
     std::optional<double> m_lowestCp; // on the bodies
     double m_loadingScale = 0.0;      // the ΔCp at the top of the wings' colours
     bool m_negativeLoading = false;
+    SliceGrid m_slice;
+    double m_disturbanceScale = 0.0;       // top of the slice's |V - V_inf| scale, if it shows that
+    std::optional<double> m_sliceLowestCp; // bottom of the slice's Cp scale, if it shows Cp
+    bool m_sliceDirty = false;
     std::optional<double> m_wallLeakage;
     std::vector<std::string> m_warnings;
     bool m_flowDirty = true;
@@ -146,6 +155,8 @@ private:
     // UI state.
     std::optional<std::size_t> m_selected; // element
     std::optional<std::size_t> m_reveal;   // open this one in the Elements panel
+    ViewportState m_viewport;
+    std::optional<Vec3> m_probe; // the point of the slice under the mouse
     ImVec2 m_viewSize{0.0f, 0.0f};
     ImVec2 m_viewPos{0.0f, 0.0f};
     bool m_fitCamera = false; // show the whole region once the size of the view is known
@@ -245,17 +256,27 @@ void App3D::frame(double dt) {
     }
     const ViewportContent content{.picture = visible ? static_cast<ImTextureID>(m_renderer.texture()) : ImTextureID{},
                                   .stagnationPoints = m_stagnationPoints,
-                                  .speedScale = m_scene.view.showStreamlines || m_scene.view.showParticles ? k_speedScaleFactor * m_referenceSpeed : 0.0,
-                                  .lowestCp = m_scene.view.showBodies ? m_lowestCp : std::nullopt,
+                                  .speedScale = m_scene.view.showStreamlines || m_scene.view.showParticles || (m_scene.view.slice.show && !m_sliceLowestCp && !(m_disturbanceScale > 0.0))
+                                                    ? k_speedScaleFactor * m_referenceSpeed
+                                                    : 0.0,
+                                  .lowestCp = m_scene.view.showBodies && m_lowestCp ? m_lowestCp : m_sliceLowestCp,
+                                  .disturbanceScale = m_disturbanceScale,
                                   .loadingScale = m_scene.view.showWings ? m_loadingScale : 0.0,
                                   .negativeLoading = m_negativeLoading,
                                   .selected = capturing ? std::nullopt : m_selected,
                                   .controls = !capturing};
-    const ViewportResult view = drawViewport(m_viewPos, m_viewSize, m_scene, m_model, content);
+    const ViewportResult view = drawViewport(m_viewPos, m_viewSize, m_scene, m_model, content, m_viewport);
+    m_probe = view.probe;
     if (view.clicked) {
         m_selected = view.element;
         m_reveal = view.element;
     }
+    if (view.edited) {
+        if (m_selected != view.element) m_reveal = view.element;
+        m_selected = view.element;
+        sceneEdited();
+    }
+    if (view.sliceMoved) sliceEdited();
 
     const std::optional<std::size_t> reveal = std::exchange(m_reveal, std::nullopt);
     const ElementsPanelResult panel = drawElementsPanel(ImVec2(m_viewPos.x + m_viewSize.x, workPos.y), ImVec2(panelWidth, bodyHeight),
@@ -284,6 +305,7 @@ void App3D::frame(double dt) {
 
     // --- Flow and screen ------------------------------------------------------------------
     if (m_flowDirty) updateFlow();
+    if (std::exchange(m_sliceDirty, false)) updateSlice();
     if (visible) renderScene(dt);
     m_appWindow.renderUi();
 
@@ -319,6 +341,7 @@ void App3D::handleMenu(const MenuActions& actions) {
         m_respawnParticles = true;
         updateTitle();
     }
+    if (actions.sliceChanged) sliceEdited();
     if (actions.helpGuide) m_help.openGuide("3D flows");
     if (actions.helpAbout) m_help.openAbout();
     if (actions.reloadShaders) {
@@ -443,6 +466,12 @@ void App3D::removeElement(std::size_t index) {
     m_scene.elements.erase(m_scene.elements.begin() + static_cast<std::ptrdiff_t>(index));
     m_selected.reset();
     sceneEdited();
+}
+
+void App3D::sliceEdited() {
+    m_dirty = true;
+    m_sliceDirty = true;
+    updateTitle();
 }
 
 void App3D::sceneEdited() {
@@ -585,6 +614,41 @@ void App3D::updateFlow() {
     buildMeshes();
 }
 
+// Samples the slice again and draws everything see-through: it and the walls.
+void App3D::updateSlice() {
+    const ViewSettings& view = m_scene.view;
+    Mesh translucent;
+    m_sliceLowestCp.reset();
+    m_disturbanceScale = 0.0;
+    if (view.slice.show && m_referenceSpeed > 0.0) {
+        m_slice = sampleSlice(m_model.field, view.box, view.slice, k_sliceNodes);
+        const auto seeThrough = [](Color color) { return (color & 0x00ffffffu) | (k_sliceAlpha << 24); };
+        if (view.slice.quantity == SliceQuantity::Pressure && m_model.freeStreamSpeed > 0.0) {
+            // The scale of the bodies, so that a colour means one thing.
+            const double lowest = view.showBodies && m_lowestCp
+                                      ? *m_lowestCp
+                                      : std::min(-0.25, pressureCoefficient(highSpeed(m_slice, k_sliceFastShare), m_model.freeStreamSpeed));
+            m_sliceLowestCp = lowest;
+            addSlice(translucent, m_slice, [&](Vec3 v) {
+                return seeThrough(static_cast<Color>(pressureColor(pressureCoefficient(length(v), m_model.freeStreamSpeed), lowest)));
+            });
+        } else if (view.slice.quantity == SliceQuantity::Disturbance && m_model.freeStreamSpeed > 0.0) {
+            const Vec3 stream = m_model.field.freeStream;
+            // Not a scale made of rounding errors where there is nothing but the stream.
+            m_disturbanceScale = std::max(highSpeed(m_slice, k_sliceFastShare, stream), 1e-3 * m_model.freeStreamSpeed);
+            addSlice(translucent, m_slice, [&](Vec3 v) { return seeThrough(speedColor(length(v - stream) / m_disturbanceScale)); });
+        } else {
+            const double top = k_speedScaleFactor * m_referenceSpeed;
+            addSlice(translucent, m_slice, [&](Vec3 v) { return seeThrough(speedColor(length(v) / top)); });
+        }
+    }
+    for (const SymmetryPlane& wall : m_model.field.walls) {
+        const std::vector<Vec3> outline = wallOutline(wall, view.box);
+        if (outline.size() >= 3) addPolygon(translucent, outline, wall.normal.unit(), k_wallFill);
+    }
+    m_renderer.setTranslucent(translucent);
+}
+
 void App3D::buildMeshes() {
     const ViewSettings& view = m_scene.view;
     const double diagonal = view.box.diagonal();
@@ -606,7 +670,6 @@ void App3D::buildMeshes() {
         for (const StagnationPoint& p : m_stagnationPoints) addBall(opaque, p.position, k_pointRadius * diagonal, k_pointColor);
     }
 
-    Mesh translucent;
     std::vector<LineVertex> lines;
     if (view.showAxes) {
         // The 12 edges of the region: corner i has x, y and z at the maximum where bits 0, 1 and 2 are set.
@@ -620,7 +683,6 @@ void App3D::buildMeshes() {
     for (const SymmetryPlane& wall : m_model.field.walls) {
         const std::vector<Vec3> outline = wallOutline(wall, view.box);
         if (outline.size() < 3) continue;
-        addPolygon(translucent, outline, wall.normal.unit(), k_wallFill);
         for (std::size_t i = 0; i < outline.size(); ++i) addLine(lines, outline[i], outline[(i + 1) % outline.size()], k_wallEdge);
     }
     for (std::size_t i = 0; i < m_model.field.wings.size(); ++i) {
@@ -641,8 +703,8 @@ void App3D::buildMeshes() {
         if (view.showWakes) addWake(opaque, lattice, m_model.field, view.box, k_wakeRadius * diagonal, k_wakeColor);
     }
     m_renderer.setOpaque(opaque);
-    m_renderer.setTranslucent(translucent);
     m_renderer.setLines(lines);
+    m_sliceDirty = true;
 }
 
 void App3D::renderScene(double dt) {
@@ -663,10 +725,17 @@ void App3D::renderScene(double dt) {
 }
 
 StatusLine App3D::statusLine() const {
+    std::optional<Probe> probe;
+    if (m_probe && m_referenceSpeed > 0.0 && m_model.field.inDomain(*m_probe)) {
+        const Vec3 v = m_model.field.velocity(*m_probe);
+        probe = Probe{.position = *m_probe, .velocity = v, .pressure = std::nullopt};
+        if (m_model.freeStreamSpeed > 0.0) probe->pressure = pressureCoefficient(length(v), m_model.freeStreamSpeed);
+    }
     return {.streamlines = m_streamlines.size(),
             .stagnationPoints = m_stagnationPoints.size(),
             .wallLeakage = m_wallLeakage,
             .wingLeakage = m_model.wings.empty() ? std::nullopt : std::optional(m_model.wingLeakage),
+            .probe = probe,
             .warnings = m_warnings};
 }
 

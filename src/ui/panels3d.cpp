@@ -358,6 +358,30 @@ void drawViewMenu(Scene& scene, const MenuState& state, MenuActions& actions) {
     changed |= ImGui::Checkbox("Direction arrows", &view.showArrows);
     ImGui::EndDisabled();
     ImGui::Separator();
+    bool sliced = ImGui::Checkbox("Slice", &view.slice.show);
+    ImGui::SetItemTooltip("A cut through the flow, coloured by its speed or pressure. Drag its arrows to move it. With the\n"
+                          "mouse over it, the status bar shows the flow at that point.");
+    ImGui::BeginDisabled(!view.slice.show);
+    int axis = static_cast<int>(view.slice.axis);
+    ImGui::SetNextItemWidth(180.0f * uiScale());
+    if (ImGui::Combo("Cut", &axis, "Across x\0Across y\0Across z\0")) {
+        view.slice.axis = static_cast<SliceAxis>(axis);
+        view.slice.position = dot(view.box.center(), sliceNormal(view.slice.axis));
+        sliced = true;
+    }
+    const Vec3 normal = sliceNormal(view.slice.axis);
+    sliced |= dragNumber("Position", view.slice.position, 0.01, "Where it cuts the axis", dot(view.box.min, normal), dot(view.box.max, normal));
+    int quantity = static_cast<int>(view.slice.quantity);
+    ImGui::SetNextItemWidth(180.0f * uiScale());
+    if (ImGui::Combo("Colours", &quantity, "Speed |V|\0Pressure coefficient Cp\0Disturbance |V - V∞|\0")) {
+        view.slice.quantity = static_cast<SliceQuantity>(quantity);
+        sliced = true;
+    }
+    ImGui::SetItemTooltip("Cp needs a uniform flow; without one the slice shows the speed. The disturbance is what the elements\n"
+                          "add to the uniform flow: across x behind a wing, it shows the vortices at the tips.");
+    ImGui::EndDisabled();
+    if (sliced) actions.sliceChanged = true;
+    ImGui::Separator();
     changed |= ImGui::Checkbox("Body surfaces, coloured by Cp", &view.showBodies);
     ImGui::SetItemTooltip("The stream surface that divides the oncoming stream from the flow inside the body,\n"
                           "traced from the stagnation point on its nose. Cp = 1 - |V|²/V∞².");
@@ -543,7 +567,16 @@ void drawStatusLine(ImVec2 pos, ImVec2 size, const StatusLine& status) {
         ImGui::TextDisabled("|");
         ImGui::SameLine();
     };
-    ImGui::TextDisabled("Drag to turn, right-drag to move, scroll to zoom.");
+    if (status.probe) {
+        const Vec3 p = status.probe->position;
+        const Vec3 v = status.probe->velocity;
+        std::string text = std::format("({:.3g}, {:.3g}, {:.3g})   V = ({:.3g}, {:.3g}, {:.3g})   |V| = {:.4g}", p.x + 0.0, p.y + 0.0, p.z + 0.0,
+                                       v.x + 0.0, v.y + 0.0, v.z + 0.0, length(v));
+        if (status.probe->pressure) text += std::format("   Cp = {:.4g}", *status.probe->pressure + 0.0);
+        ImGui::TextUnformatted(text.c_str());
+    } else {
+        ImGui::TextDisabled("Drag to turn, right-drag to move, scroll to zoom.");
+    }
     separator();
     ImGui::Text("%zu streamlines", status.streamlines);
     separator();

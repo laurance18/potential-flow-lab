@@ -10,6 +10,7 @@
 #include "core3d/camera.hpp"
 #include "core3d/elements.hpp"
 #include "core3d/flow_field.hpp"
+#include "core3d/slice.hpp"
 
 #include <optional>
 #include <string>
@@ -33,6 +34,7 @@ struct ViewSettings {
     bool showStagnationPoints = true;
     bool showWings = true; // coloured by the pressure difference
     bool showWakes = true; // ... with their trailing vortices
+    SliceSettings slice;
     bool showImages = true;
     bool showAxes = true;
 };

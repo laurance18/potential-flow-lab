@@ -3,6 +3,7 @@
 #pragma once
 
 #include "core3d/flow_field.hpp"
+#include "core3d/slice.hpp"
 #include "core3d/streamlines.hpp"
 #include "core3d/vec3.hpp"
 
@@ -22,7 +23,7 @@ Color speedColor(double t);
 
 struct MeshVertex {
     float position[3];
-    float normal[3];
+    float normal[3]; // zero: not shaded
     Color color;
 };
 
@@ -69,6 +70,10 @@ void addWingLines(std::vector<LineVertex>& lines, const VortexLattice& lattice, 
 // The trailing vortices up to where they leave the box, as tubes: the strongest has the radius `radius`, and the
 // area of the others goes with their strength.
 void addWake(Mesh& mesh, const VortexLattice& lattice, const FlowField& field, const Box3& box, double radius, Color color);
+
+// The cut through the flow, in the `color` of the velocity at each node and without shading, so that its colours are
+// those of the scale. Cells that are not all in the fluid are left out.
+void addSlice(Mesh& mesh, const SliceGrid& grid, const std::function<Color(Vec3)>& color);
 
 // A flat convex polygon.
 void addPolygon(Mesh& mesh, const std::vector<Vec3>& corners, Vec3 normal, Color color);

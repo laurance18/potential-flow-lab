@@ -136,6 +136,19 @@ std::optional<Vec3> anchorPoint(const SceneElement& element) {
     return std::nullopt;
 }
 
+void moveTo(SceneElement& element, Vec3 p) {
+    if (auto* source = std::get_if<PointSource>(&element)) source->position = p;
+    if (auto* doublet = std::get_if<PointDoublet>(&element)) doublet->position = p;
+    if (auto* wall = std::get_if<SymmetryPlane>(&element)) wall->point = p;
+    if (auto* wing = std::get_if<Wing>(&element)) wing->position = p;
+}
+
+Direction* elementDirection(SceneElement& element) {
+    if (auto* doublet = std::get_if<PointDoublet>(&element)) return &doublet->axis;
+    if (auto* wall = std::get_if<SymmetryPlane>(&element)) return &wall->normal;
+    return nullptr;
+}
+
 double Wing::area() const {
     return planform == Planform::Elliptical ? 0.25 * std::numbers::pi * span * rootChord : 0.5 * span * (rootChord + tipChord);
 }

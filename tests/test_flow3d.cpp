@@ -437,3 +437,102 @@ TEST_CASE("3D mesh: body normals point out of the sphere and every index is vali
     CHECK(mesh.indices.size() % 3 == 0);
     for (const std::uint32_t i : mesh.indices) REQUIRE(i < mesh.vertices.size());
 }
+
+TEST_CASE("3D slice: the flow on the cut is the flow of the scene, and nothing behind a wall") {
+    const FlowModel m = model({UniformFlow{}, PointDoublet{sphereDoubletStrength(1.0, 1.0), {}, {}}, SymmetryPlane{{0.0, 0.0, -1.5}, {0.0, k_quarterTurn}}});
+    const Box3 box = ViewSettings{}.box;
+    for (const SliceAxis axis : {SliceAxis::X, SliceAxis::Y, SliceAxis::Z}) {
+        const SliceSettings settings{.show = true, .axis = axis, .position = 0.7};
+        const SliceGrid grid = sampleSlice(m.field, box, settings, 41);
+        REQUIRE(grid.velocities.size() == grid.columns * grid.rows);
+        CHECK(std::max(grid.columns, grid.rows) == 41);
+        // Its corners are on the sides of the box.
+        CHECK(dot(grid.point(0, 0), sliceNormal(axis)) == Approx(0.7));
+        CHECK(length(grid.point(grid.columns - 1, grid.rows - 1) - grid.point(0, 0) -
+                     (box.size() - sliceNormal(axis) * dot(box.size(), sliceNormal(axis)))) < 1e-12);
+        for (std::size_t row = 0; row < grid.rows; ++row) {
+            for (std::size_t column = 0; column < grid.columns; ++column) {
+                const Vec3 p = grid.point(column, row);
+                const Vec3 v = grid.velocities[grid.node(column, row)];
+                CHECK(isFinite(v) == m.field.inDomain(p));
+                if (isFinite(v)) CHECK(length(v - m.field.velocity(p)) == 0.0);
+            }
+        }
+        Mesh mesh;
+        addSlice(mesh, grid, [](Vec3) { return Color{0xffffffff}; });
+        CHECK(mesh.vertices.size() == grid.velocities.size());
+        CHECK_FALSE(mesh.indices.empty());
+        for (const std::uint32_t i : mesh.indices) CHECK(isFinite(grid.velocities[i]));
+    }
+    // A position outside the box is moved to its side.
+    CHECK(slicePosition({.show = true, .axis = SliceAxis::X, .position = 99.0}, box) == box.max.x);
+    CHECK(sliceCentre({.show = true, .axis = SliceAxis::Z, .position = -99.0}, box) == Vec3{0.0, 0.0, box.min.z});
+}
+
+TEST_CASE("3D slice: the scale leaves out the fastest nodes") {
+    SliceGrid grid;
+    grid.columns = 100;
+    grid.rows = 1;
+    for (int i = 0; i < 100; ++i) grid.velocities.push_back({1.0 + 0.01 * i, 0.0, 0.0});
+    grid.velocities.back() = {1e9, 0.0, 0.0};
+    CHECK(highSpeed(grid, 0.0) == 1e9);
+    CHECK(highSpeed(grid, 0.02) == Approx(1.97));
+    CHECK(highSpeed(grid, 0.02, {1.0, 0.0, 0.0}) == Approx(0.97));
+    CHECK(highSpeed(SliceGrid{}, 0.0) == 0.0);
+}
+
+TEST_CASE("3D camera: a ray through a pixel meets everything drawn there") {
+    for (const bool flat : {false, true}) {
+        Camera camera;
+        camera.target = {0.3, -0.2, 0.5};
+        camera.azimuth = 0.7;
+        camera.elevation = 0.4;
+        camera.orthographic = flat;
+        constexpr double width = 900.0;
+        constexpr double height = 600.0;
+        for (const Vec3 p : {Vec3{1.0, 2.0, -1.0}, Vec3{-2.0, 0.5, 0.7}, Vec3{0.0, 0.0, 0.0}}) {
+            const ScreenPoint at = project(camera, p, width, height).value();
+            const Ray ray = rayThrough(camera, at, width, height);
+            CHECK(length(cross(p - ray.origin, ray.direction)) < 1e-12 * camera.distance + 1e-12);
+            CHECK(dot(p - ray.origin, ray.direction) > 0.0);
+
+            // One pixel up on screen is pixelSize() in the plane that faces the camera.
+            const ScreenPoint above = project(camera, p + camera.up() * pixelSize(camera, p, height), width, height).value();
+            CHECK(at.y - above.y == Approx(1.0));
+
+            // Dragging: the mouse stays on the point it moves, along an axis or across the view.
+            const Vec3 axis{0.0, 0.0, 1.0};
+            const Vec3 along = p + axis * 0.8;
+            const Ray toAlong = rayThrough(camera, project(camera, along, width, height).value(), width, height);
+            CHECK(alongAxis(toAlong, p, axis).value() == Approx(0.8));
+            const Vec3 across = p + camera.right() * 0.4 - camera.up() * 0.3;
+            const Ray toAcross = rayThrough(camera, project(camera, across, width, height).value(), width, height);
+            CHECK(length(onViewPlane(camera, toAcross, p) - across) < 1e-9);
+            CHECK_FALSE(alongAxis(ray, p, ray.direction).has_value());
+
+            // Turning: the tip follows the mouse on its side of the sphere, near or far.
+            for (const Vec3 d : {normalized(camera.backward() + camera.up() * 0.5), normalized(camera.up() * 0.4 - camera.backward())}) {
+                const Ray toTip = rayThrough(camera, project(camera, p + d * 0.6, width, height).value(), width, height);
+                CHECK(length(onSphere(toTip, p, 0.6, d) - d) < 1e-6);
+            }
+        }
+        // Looking at a slice.
+        const SliceSettings settings{.show = true, .axis = SliceAxis::Z, .position = 0.25};
+        const Vec3 p{0.4, -0.6, 0.25};
+        const Ray ray = rayThrough(camera, project(camera, p, width, height).value(), width, height);
+        CHECK(length(hitSlice(ray.origin, ray.direction, ViewSettings{}.box, settings).value() - p) < 1e-9);
+        CHECK_FALSE(hitSlice({0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, ViewSettings{}.box, settings).has_value());
+        CHECK_FALSE(hitSlice({0.0, 0.0, 9.0}, normalized({9.0, 0.0, -1.0}), ViewSettings{}.box, settings).has_value());
+    }
+}
+
+TEST_CASE("3D: every element with a place can be moved, and turned if it has a direction") {
+    for (const ElementKind kind : k_elementKinds) {
+        SceneElement element = defaultElement(kind, {1.0, 2.0, 3.0});
+        const Vec3 to{-0.5, 0.25, 4.0};
+        moveTo(element, to);
+        if (kind == ElementKind::Uniform) CHECK(element == SceneElement{UniformFlow{}});
+        else CHECK(anchorPoint(element) == to);
+        CHECK((elementDirection(element) != nullptr) == (kind == ElementKind::Doublet || kind == ElementKind::Wall));
+    }
+}
