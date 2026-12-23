@@ -1,0 +1,354 @@
+#define IMGUI_DEFINE_MATH_OPERATORS
+#include "ui/viewport3d.hpp"
+
+#include "core3d/mesh.hpp"
+#include "ui/style.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cmath>
+#include <format>
+#include <limits>
+#include <numbers>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace pfl::flow3d {
+namespace {
+
+constexpr float k_pickRadius = 14.0f; // pixels
+constexpr float k_clickSlop = 4.0f;   // a press that moves farther than this is a drag
+constexpr ImU32 k_labelColor = IM_COL32(190, 194, 206, 255);
+constexpr ImU32 k_selectedColor = IM_COL32(255, 210, 90, 255);
+constexpr std::array<ImU32, 3> k_axisColors = {IM_COL32(240, 110, 100, 255), IM_COL32(120, 210, 120, 255),
+                                               IM_COL32(110, 160, 255, 255)};
+
+float distance(ImVec2 a, ImVec2 b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+// Where world points are on screen.
+struct Projector {
+    const Camera& camera;
+    ImVec2 pos;
+    ImVec2 size;
+
+    std::optional<ImVec2> operator()(Vec3 p) const {
+        const std::optional<ScreenPoint> s = project(camera, p, size.x, size.y);
+        if (!s) return std::nullopt;
+        return ImVec2(pos.x + static_cast<float>(s->x), pos.y + static_cast<float>(s->y));
+    }
+};
+
+// A spacing of 1, 2 or 5 times a power of ten that gives about five ticks over `range`.
+double tickSpacing(double range) {
+    const double raw = range / 5.0;
+    const double power = std::pow(10.0, std::floor(std::log10(raw)));
+    const double lead = raw / power;
+    return power * (lead < 1.5 ? 1.0 : lead < 3.5 ? 2.0 : lead < 7.5 ? 5.0 : 10.0);
+}
+
+void drawCentredText(ImDrawList* dl, ImVec2 centre, ImU32 colour, const std::string& text) {
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    dl->AddText(centre - size * 0.5f, colour, text.c_str());
+}
+
+// Numbers along one edge of the box per axis: the lowest edge on screen for x and y, the leftmost for z.
+void drawAxisLabels(ImDrawList* dl, const Box3& box, const Projector& onScreen) {
+    const std::optional<ImVec2> middle = onScreen(box.center());
+    if (!middle) return;
+    const double lo[3] = {box.min.x, box.min.y, box.min.z};
+    const double hi[3] = {box.max.x, box.max.y, box.max.z};
+    for (int axis = 0; axis < 3; ++axis) {
+        const int b = (axis + 1) % 3;
+        const int c = (axis + 2) % 3;
+        std::array<Vec3, 2> edge;
+        float best = -FLT_MAX;
+        for (int corner = 0; corner < 4; ++corner) {
+            double p[3];
+            p[b] = (corner & 1) != 0 ? hi[b] : lo[b];
+            p[c] = (corner & 2) != 0 ? hi[c] : lo[c];
+            p[axis] = lo[axis];
+            const Vec3 start{p[0], p[1], p[2]};
+            p[axis] = hi[axis];
+            const Vec3 end{p[0], p[1], p[2]};
+            const std::optional<ImVec2> m = onScreen((start + end) * 0.5);
+            if (!m) continue;
+            const float score = axis == 2 ? -m->x : m->y;
+            if (score > best) {
+                best = score;
+                edge = {start, end};
+            }
+        }
+        const std::optional<ImVec2> a = onScreen(edge[0]);
+        const std::optional<ImVec2> z = onScreen(edge[1]);
+        if (best == -FLT_MAX || !a || !z) continue;
+        const float edgeLength = distance(*a, *z);
+        if (edgeLength < 60.0f * uiScale()) continue; // seen end on
+
+        // Away from the box, at right angles to the edge.
+        ImVec2 out((*a - *z).y, (*z - *a).x);
+        out = out / edgeLength;
+        const ImVec2 side = (*a + *z) * 0.5f - *middle;
+        if (out.x * side.x + out.y * side.y < 0.0f) out = out * -1.0f;
+
+        const double range = hi[axis] - lo[axis];
+        const double step = tickSpacing(range);
+        const float offset = 16.0f * uiScale();
+        for (double value = std::ceil(lo[axis] / step - 1e-6) * step; value <= hi[axis] + 1e-6 * step; value += step) {
+            const double t = (value - lo[axis]) / range;
+            const std::optional<ImVec2> p = onScreen(edge[0] + (edge[1] - edge[0]) * t);
+            if (!p) continue;
+            dl->AddLine(*p, *p + out * (5.0f * uiScale()), k_labelColor, uiScale());
+            drawCentredText(dl, *p + out * offset, k_labelColor, std::format("{:.4g}", std::abs(value) < 1e-9 * range ? 0.0 : value));
+        }
+        constexpr const char* names[3] = {"x", "y", "z"};
+        drawCentredText(dl, (*a + *z) * 0.5f + out * (2.3f * offset), k_axisColors[static_cast<std::size_t>(axis)], names[axis]);
+    }
+}
+
+// A small compass in the corner: which way x, y and z point.
+void drawCompass(ImDrawList* dl, const Camera& camera, ImVec2 centre) {
+    const float length3 = 26.0f * uiScale();
+    const std::array<Vec3, 3> axes = {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}};
+    std::array<std::size_t, 3> order = {0, 1, 2}; // farthest first
+    std::ranges::sort(order, {}, [&](std::size_t i) { return dot(axes[i], camera.backward()); });
+    constexpr const char* names[3] = {"x", "y", "z"};
+    for (const std::size_t i : order) {
+        const ImVec2 tip = centre + ImVec2(static_cast<float>(dot(axes[i], camera.right())), -static_cast<float>(dot(axes[i], camera.up()))) * length3;
+        dl->AddLine(centre, tip, k_axisColors[i], 2.0f * uiScale());
+        drawCentredText(dl, centre + (tip - centre) * 1.4f, k_axisColors[i], names[i]);
+    }
+}
+
+// An arrow from a to b, if it is long enough on screen to have a direction.
+void drawArrow(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 colour) {
+    const float l = distance(a, b);
+    const float s = uiScale();
+    if (l < 3.0f * s) return;
+    dl->AddLine(a, b, colour, 2.0f * s);
+    drawArrowHead(dl, b + (b - a) * (4.0f * s / l), (b - a) / l, 9.0f * s, colour);
+}
+
+ImU32 elementColor(const SceneElement& element) {
+    switch (kindOf(element)) {
+    case ElementKind::Source: return std::get<PointSource>(element).strength < 0.0 ? k_sinkColor : k_sourceColor;
+    case ElementKind::Doublet: return k_doubletColor;
+    case ElementKind::Wall: return k_wallColor;
+    case ElementKind::Uniform: break;
+    }
+    return k_uniformColor;
+}
+
+// The marker of a source, doublet or wall at `at`; `arrow` is the world length of a direction arrow.
+void drawMarker(ImDrawList* dl, const SceneElement& element, ImVec2 at, const Projector& onScreen, double arrow, float alpha) {
+    const float s = uiScale();
+    const ImU32 colour = fadeColor(elementColor(element), alpha);
+    const ImU32 dark = fadeColor(IM_COL32(15, 16, 20, 255), alpha);
+    if (const auto* source = std::get_if<PointSource>(&element)) {
+        dl->AddCircleFilled(at, 7.0f * s, dark);
+        dl->AddCircleFilled(at, 5.5f * s, colour);
+        dl->AddLine(at - ImVec2(3.0f * s, 0.0f), at + ImVec2(3.0f * s, 0.0f), dark, 1.6f * s);
+        if (source->strength >= 0.0) dl->AddLine(at - ImVec2(0.0f, 3.0f * s), at + ImVec2(0.0f, 3.0f * s), dark, 1.6f * s);
+    } else if (const auto* doublet = std::get_if<PointDoublet>(&element)) {
+        if (const auto tip = onScreen(doublet->position + doublet->axis.unit() * arrow)) drawArrow(dl, at, *tip, colour);
+        dl->AddCircleFilled(at, 7.0f * s, dark);
+        dl->AddCircle(at, 5.5f * s, colour, 0, 2.2f * s);
+    } else if (const auto* wall = std::get_if<SymmetryPlane>(&element)) {
+        if (const auto tip = onScreen(wall->point + wall->normal.unit() * arrow)) drawArrow(dl, at, *tip, colour);
+        dl->AddRectFilled(at - ImVec2(4.5f * s, 4.5f * s), at + ImVec2(4.5f * s, 4.5f * s), dark);
+        dl->AddRect(at - ImVec2(4.5f * s, 4.5f * s), at + ImVec2(4.5f * s, 4.5f * s), colour, 0.0f, 0, 1.8f * s);
+    }
+}
+
+// A vertical colour scale with its lower right corner at `corner`. Returns its width.
+template <typename ColorFn>
+float drawColorScale(ImDrawList* dl, ImVec2 corner, const char* title, double low, double high, ColorFn color) {
+    const float s = uiScale();
+    const ImVec2 bar(12.0f * s, 130.0f * s);
+    const float width = 74.0f * s;
+    const ImVec2 origin = corner - ImVec2(width, bar.y + 34.0f * s);
+    dl->AddRectFilled(origin, corner, IM_COL32(14, 15, 20, 230), 5.0f * s);
+    dl->AddText(origin + ImVec2(9.0f * s, 5.0f * s), k_labelColor, title);
+    const ImVec2 top = origin + ImVec2(9.0f * s, 26.0f * s);
+    constexpr int steps = 48;
+    for (int i = 0; i < steps; ++i) {
+        const double value = high + (low - high) * (i + 0.5) / steps;
+        dl->AddRectFilled(top + ImVec2(0.0f, bar.y * static_cast<float>(i) / steps),
+                          top + ImVec2(bar.x, bar.y * static_cast<float>(i + 1) / steps), color(value));
+    }
+    for (int i = 0; i <= 2; ++i) {
+        const double value = high + (low - high) * 0.5 * i;
+        dl->AddText(top + ImVec2(bar.x + 6.0f * s, bar.y * 0.5f * static_cast<float>(i) - 0.5f * ImGui::GetFontSize()), k_labelColor,
+                    std::format("{:.3g}", value + 0.0).c_str());
+    }
+    return width;
+}
+
+void drawViewButtons(ImVec2 pos, Scene& scene, double aspect) {
+    const float s = uiScale();
+    ImGui::SetCursorScreenPos(pos + ImVec2(10.0f * s, 10.0f * s));
+    ImGui::BeginGroup();
+    const auto button = [&](const char* label, StandardView which, const char* help) {
+        if (ImGui::Button(label)) setStandardView(scene.view, which, aspect);
+        ImGui::SetItemTooltip("%s", help);
+        ImGui::SameLine(0.0f, 4.0f * s);
+    };
+    button("3D", StandardView::Perspective, "Three-quarter view in perspective");
+    button("Front", StandardView::Front, "Look along +y: x to the right, z up");
+    button("Side", StandardView::Side, "Look along +x, with the default stream: y to the left, z up");
+    button("Top", StandardView::Top, "Look straight down: x to the right, y up");
+    if (ImGui::Button("Fit")) scene.view.camera.frame(scene.view.box, aspect);
+    ImGui::SetItemTooltip("Show the whole region from the current direction");
+    ImGui::SameLine(0.0f, 10.0f * s);
+    bool perspective = !scene.view.camera.orthographic;
+    if (ImGui::Checkbox("Perspective", &perspective)) scene.view.camera.orthographic = !perspective;
+    ImGui::EndGroup();
+}
+
+} // namespace
+
+void setStandardView(ViewSettings& view, StandardView which, double aspect) {
+    constexpr double quarter = 0.5 * std::numbers::pi;
+    const Camera standard;
+    Camera& camera = view.camera;
+    camera.orthographic = which != StandardView::Perspective;
+    switch (which) {
+    case StandardView::Perspective:
+        camera.azimuth = standard.azimuth;
+        camera.elevation = standard.elevation;
+        break;
+    case StandardView::Front:
+        camera.azimuth = -quarter;
+        camera.elevation = 0.0;
+        break;
+    case StandardView::Side:
+        camera.azimuth = std::numbers::pi;
+        camera.elevation = 0.0;
+        break;
+    case StandardView::Top:
+        camera.azimuth = -quarter;
+        camera.elevation = quarter;
+        break;
+    }
+    camera.frame(view.box, aspect);
+}
+
+ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowModel& model, const ViewportContent& content) {
+    ViewportResult result{.position = pos, .size = size};
+    const float s = uiScale();
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                       ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::Begin("##viewport3d", nullptr, flags);
+    ImGui::PopStyleVar(2);
+
+    Camera& camera = scene.view.camera;
+    const double aspect = static_cast<double>(size.x) / std::max(size.y, 1.0f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (content.picture != 0) dl->AddImage(content.picture, pos, pos + size, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+
+    // The mouse. The buttons drawn later lie over this one.
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::InvisibleButton("##canvas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+    const bool hovered = ImGui::IsItemHovered();
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+        const bool pan = ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle) || io.KeyShift;
+        if (pan) camera.pan(io.MouseDelta.x, io.MouseDelta.y, size.y);
+        else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, k_clickSlop * s)) camera.orbit(io.MouseDelta.x, io.MouseDelta.y, size.y);
+    }
+    if (hovered && io.MouseWheel != 0.0f) camera.zoom(io.MouseWheel);
+    const bool click = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+                       distance(io.MouseClickedPos[0], io.MousePos) <= k_clickSlop * s;
+
+    const Projector onScreen{camera, pos, size};
+    if (scene.view.showAxes) drawAxisLabels(dl, scene.view.box, onScreen);
+
+    // Markers, the one under the mouse last.
+    const double arrow = 0.075 * scene.view.box.diagonal();
+    if (scene.view.showImages) {
+        for (const SceneElement& image : model.images) {
+            if (const auto at = onScreen(*anchorPoint(image))) drawMarker(dl, image, *at, onScreen, arrow, 0.35f);
+        }
+    }
+    std::optional<std::size_t> under;
+    float nearest = k_pickRadius * s;
+    std::vector<std::optional<ImVec2>> positions(scene.elements.size());
+    for (std::size_t i = 0; i < scene.elements.size(); ++i) {
+        const std::optional<Vec3> anchor = anchorPoint(scene.elements[i]);
+        if (anchor) positions[i] = onScreen(*anchor);
+        if (!positions[i]) continue;
+        if (const float d = distance(*positions[i], io.MousePos); hovered && d < nearest) {
+            nearest = d;
+            under = i;
+        }
+    }
+    for (std::size_t i = 0; i < scene.elements.size(); ++i) {
+        if (!positions[i]) continue;
+        drawMarker(dl, scene.elements[i], *positions[i], onScreen, arrow, 1.0f);
+        const bool selected = content.selected == i;
+        if (selected || under == i) dl->AddCircle(*positions[i], 11.0f * s, k_selectedColor, 0, 2.0f * s);
+        dl->AddText(*positions[i] + ImVec2(11.0f * s, 5.0f * s), selected ? k_selectedColor : k_labelColor, std::format("#{}", i + 1).c_str());
+    }
+
+    // Uniform flows have no position: a line of text and an arrow each, below the view buttons.
+    float y = pos.y + 58.0f * s;
+    for (std::size_t i = 0; i < scene.elements.size(); ++i) {
+        const auto* uniform = std::get_if<UniformFlow>(&scene.elements[i]);
+        if (uniform == nullptr) continue;
+        const Vec3 d = uniform->direction.unit();
+        const ImVec2 centre(pos.x + 32.0f * s, y);
+        const ImVec2 half(17.0f * s * static_cast<float>(dot(d, camera.right())), -17.0f * s * static_cast<float>(dot(d, camera.up())));
+        dl->AddCircleFilled(centre, 21.0f * s, IM_COL32(14, 15, 20, 170));
+        drawArrow(dl, centre - half, centre + half * 0.6f, k_uniformColor);
+        const std::string text = std::format("#{}  {}", i + 1, describe(*uniform));
+        dl->AddText(ImVec2(centre.x + 30.0f * s, y - 0.5f * ImGui::GetFontSize()), content.selected == i ? k_selectedColor : k_labelColor, text.c_str());
+        const ImVec2 to(centre.x + 30.0f * s + ImGui::CalcTextSize(text.c_str()).x, y + 21.0f * s);
+        if (hovered && ImGui::IsMouseHoveringRect(centre - ImVec2(21.0f * s, 21.0f * s), to)) under = i;
+        y += 46.0f * s;
+    }
+
+    if (hovered && !ImGui::IsItemActive()) {
+        if (under) {
+            ImGui::SetTooltip("#%zu  %s\n%s", *under + 1, kindName(kindOf(scene.elements[*under])), describe(scene.elements[*under]).c_str());
+        } else if (scene.view.showStagnationPoints) {
+            for (const StagnationPoint& p : content.stagnationPoints) {
+                const auto at = onScreen(p.position);
+                if (!at || distance(*at, io.MousePos) > k_pickRadius * s) continue;
+                ImGui::SetTooltip("Stagnation point (V = 0, Cp = 1)\n(%.4g, %.4g, %.4g)", p.position.x + 0.0, p.position.y + 0.0, p.position.z + 0.0);
+                break;
+            }
+        }
+    }
+    if (click) {
+        result.clicked = true;
+        result.element = under;
+    }
+
+    drawCompass(dl, camera, ImVec2(pos.x + 46.0f * s, pos.y + size.y - 46.0f * s));
+    ImVec2 corner = pos + size - ImVec2(12.0f * s, 12.0f * s);
+    if (content.speedScale > 0.0) {
+        const double top = content.speedScale;
+        corner.x -= drawColorScale(dl, corner, "|V|", 0.0, top, [top](double v) { return speedColor(v / top); }) + 8.0f * s;
+    }
+    if (content.lowestCp) {
+        const double lowest = *content.lowestCp;
+        drawColorScale(dl, corner, "Cp", lowest, 1.0, [lowest](double cp) { return pressureColor(cp, lowest); });
+    }
+    if (scene.elements.empty()) {
+        const float middle = pos.y + 0.5f * size.y;
+        drawCentredText(dl, ImVec2(pos.x + 0.5f * size.x, middle), IM_COL32(225, 228, 236, 255), "An empty scene.");
+        drawCentredText(dl, ImVec2(pos.x + 0.5f * size.x, middle + 1.5f * ImGui::GetFontSize()), k_labelColor,
+                        "Add a uniform flow and a doublet with the toolbar on the left, or pick a scene from the Examples menu.");
+    }
+    if (content.controls) drawViewButtons(pos, scene, aspect);
+    ImGui::End();
+    return result;
+}
+
+} // namespace pfl::flow3d

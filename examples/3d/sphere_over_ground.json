@@ -1,0 +1,10 @@
+{
+  "format": "pfl-scene-3d",
+  "version": 1,
+  "elements": [
+    {"type": "uniform", "speed": 1, "azimuth_deg": 0, "elevation_deg": 0},
+    {"type": "doublet", "strength": 6.283185307179586, "x": 0, "y": 0, "z": 0, "azimuth_deg": 0, "elevation_deg": 0},
+    {"type": "wall", "x": 0, "y": 0, "z": -1.25, "azimuth_deg": 0, "elevation_deg": 90}
+  ],
+  "view": {"z_min": -1.25, "z_max": 2.75}
+}

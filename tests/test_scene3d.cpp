@@ -1,0 +1,143 @@
+// 3D mode, files: scenes survive saving and loading, bad files are refused with a reason, and 2D and 3D
+// files are told apart.
+#include "core/history.hpp"
+#include "io/examples.hpp"
+#include "io/scene3d_io.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+using namespace pfl;
+using doctest::Approx;
+
+namespace {
+
+flow3d::Scene sampleScene() {
+    flow3d::Scene scene;
+    scene.elements = {flow3d::UniformFlow{1.7, {0.4, -0.2}}, flow3d::PointSource{-3.5, {0.1, 0.2, 0.3}},
+                      flow3d::PointDoublet{2.25, {-1.0, 0.5, 0.0}, {1.0, 0.7}}, flow3d::SymmetryPlane{{0.0, 0.0, -1.0}, {}}};
+    scene.view.box = {{-1.0, -2.0, -3.0}, {4.0, 5.0, 6.0}};
+    scene.view.camera = {.target = {0.1, 0.2, 0.3}, .azimuth = 0.5, .elevation = -0.25, .distance = 7.5, .orthographic = true};
+    scene.view.seeds = flow3d::SeedPattern::VerticalSheet;
+    scene.view.density = 13;
+    scene.view.sheetOffset = 0.75;
+    scene.view.showArrows = false;
+    scene.view.showParticles = false;
+    return scene;
+}
+
+struct TemporaryFile {
+    std::filesystem::path path;
+    TemporaryFile(const char* name, const std::string& text) : path(std::filesystem::temp_directory_path() / name) {
+        std::ofstream(path, std::ios::binary) << text;
+    }
+    ~TemporaryFile() {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+};
+
+std::string withElement(const std::string& element) {
+    return R"({"format": "pfl-scene-3d", "version": 1, "elements": [)" + element + "]}";
+}
+
+} // namespace
+
+TEST_CASE("3D scene: saving and loading gives the same scene") {
+    const flow3d::Scene scene = sampleScene();
+    const Scene3DLoadResult loaded = scene3dFromJson(scene3dToJson(scene));
+    REQUIRE_MESSAGE(loaded.scene.has_value(), loaded.error);
+    const flow3d::Scene& s = *loaded.scene;
+    REQUIRE(s.elements.size() == 4);
+    const auto& uniform = std::get<flow3d::UniformFlow>(s.elements[0]);
+    CHECK(uniform.speed == 1.7);
+    CHECK(uniform.direction.azimuth == Approx(0.4));
+    CHECK(uniform.direction.elevation == Approx(-0.2));
+    CHECK(std::get<flow3d::PointSource>(s.elements[1]) == std::get<flow3d::PointSource>(scene.elements[1]));
+    const auto& doublet = std::get<flow3d::PointDoublet>(s.elements[2]);
+    CHECK(doublet.position == flow3d::Vec3{-1.0, 0.5, 0.0});
+    CHECK(doublet.axis.elevation == Approx(0.7));
+    CHECK(std::get<flow3d::SymmetryPlane>(s.elements[3]).normal == flow3d::Direction{});
+    CHECK(s.view.box == scene.view.box);
+    CHECK(s.view.camera.target == scene.view.camera.target);
+    CHECK(s.view.camera.azimuth == Approx(0.5));
+    CHECK(s.view.camera.distance == 7.5);
+    CHECK(s.view.camera.orthographic);
+    CHECK(s.view.seeds == flow3d::SeedPattern::VerticalSheet);
+    CHECK(s.view.density == 13);
+    CHECK(s.view.sheetOffset == 0.75);
+    CHECK_FALSE(s.view.showArrows);
+    CHECK_FALSE(s.view.showParticles);
+    CHECK(s.view.showBodies);
+}
+
+TEST_CASE("3D scene: files that are wrong are refused with a reason") {
+    const auto error = [](const std::string& text) {
+        const Scene3DLoadResult result = scene3dFromJson(text);
+        CHECK_FALSE(result.scene.has_value());
+        return result.error;
+    };
+    CHECK(error("not json").find("JSON") != std::string::npos);
+    CHECK(error("[]").find("JSON") != std::string::npos);
+    CHECK(error(R"({"format": "pfl-scene", "version": 1, "elements": []})").find("3D") != std::string::npos);
+    CHECK(error(R"({"format": 3})").find("could not be read") != std::string::npos);
+    CHECK(error(R"({"format": "pfl-scene-3d", "version": 9, "elements": []})").find("version 9") != std::string::npos);
+    CHECK(error(R"({"format": "pfl-scene-3d", "version": 1})").find("elements") != std::string::npos);
+    CHECK(error(withElement(R"({"type": "vortex"})")).find("vortex") != std::string::npos);
+    CHECK(error(withElement(R"({"type": "source", "strength": 1, "x": 0, "y": 0})")).find("element #1") != std::string::npos);
+    CHECK(error(withElement(R"({"type": "uniform", "speed": -1, "azimuth_deg": 0, "elevation_deg": 0})")).find("negative") !=
+          std::string::npos);
+    const std::string head = R"({"format": "pfl-scene-3d", "version": 1, "elements": [], "view": )";
+    CHECK(error(head + R"({"x_min": 5}})").find("view") != std::string::npos);
+    CHECK(error(head + R"({"streamline_density": 0}})").find("density") != std::string::npos);
+    CHECK(error(head + R"({"streamline_density": 100000}})").find("density") != std::string::npos);
+    CHECK(error(head + R"({"camera": {"distance": 0}}})").find("camera") != std::string::npos);
+    CHECK(error(head + R"({"streamline_seeds": "spiral"}})").find("spiral") != std::string::npos);
+}
+
+TEST_CASE("2D and 3D scene files are told apart, and neither mode reads the other's") {
+    const TemporaryFile flat("pfl_kind_2d.json", sceneToJson(Scene{}));
+    const TemporaryFile solid("pfl_kind_3d.json", scene3dToJson(sampleScene()));
+    const TemporaryFile other("pfl_kind_other.json", R"({"format": 7})");
+    CHECK(sceneFileKind(flat.path) == SceneFileKind::Flow2D);
+    CHECK(sceneFileKind(solid.path) == SceneFileKind::Flow3D);
+    CHECK(sceneFileKind(other.path) == SceneFileKind::Unknown);
+    CHECK(sceneFileKind("no such file.json") == SceneFileKind::Unknown);
+    CHECK_FALSE(loadSceneFile(solid.path).scene.has_value());
+    CHECK_FALSE(loadScene3dFile(flat.path).scene.has_value());
+    CHECK(loadScene3dFile(solid.path).scene.has_value());
+}
+
+TEST_CASE("3D examples: every file is built in, loads without warnings and gives a flow") {
+    std::size_t files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(PFL_EXAMPLES_DIR) / "3d")) {
+        const std::string name = entry.path().filename().string();
+        INFO(name);
+        CHECK(std::ranges::any_of(examples3d(), [&name](const Example3D& e) { return name == e.file; }));
+        CHECK(sceneFileKind(entry.path()) == SceneFileKind::Flow3D);
+        ++files;
+    }
+    CHECK(files == examples3d().size());
+    for (const Example3D& example : examples3d()) {
+        INFO(example.file);
+        const Scene3DLoadResult result = loadExample3d(example);
+        REQUIRE_MESSAGE(result.scene.has_value(), result.error);
+        const flow3d::FlowModel model = flow3d::buildFlowModel(*result.scene);
+        CHECK_FALSE(model.field.empty());
+        CHECK(flow3d::sceneWarnings(*result.scene, model).empty());
+    }
+}
+
+TEST_CASE("the edit history works for 3D elements too") {
+    SnapshotHistory<std::vector<flow3d::SceneElement>> history;
+    history.reset({});
+    const std::vector<flow3d::SceneElement> one = {flow3d::PointSource{}};
+    CHECK(history.commit(one));
+    CHECK_FALSE(history.commit(one));
+    CHECK(history.undo(one)->empty());
+    CHECK(history.redo({})->size() == 1);
+}

@@ -69,6 +69,8 @@ struct MainMenuActions {
     bool helpShortcuts = false;
     bool helpAbout = false;
     bool clearAll = false;
+    bool startScreen = false; // leave the 2D mode for the start screen
+    bool new3dWindow = false; // open the 3D mode in a second window
     bool quit = false;
     bool reloadShaders = false;
     bool resetView = false;

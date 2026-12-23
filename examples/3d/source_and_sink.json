@@ -1,0 +1,9 @@
+{
+  "format": "pfl-scene-3d",
+  "version": 1,
+  "elements": [
+    {"type": "source", "strength": 12.566370614359172, "x": -1.5, "y": 0, "z": 0},
+    {"type": "source", "strength": -12.566370614359172, "x": 1.5, "y": 0, "z": 0}
+  ],
+  "view": {}
+}

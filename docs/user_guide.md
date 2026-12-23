@@ -1,15 +1,20 @@
 # Potential Flow Lab: User Guide
 
-Potential Flow Lab builds two-dimensional, incompressible, irrotational flows by adding up
-elementary solutions, and redraws the streamlines every time the configuration changes.
+Potential Flow Lab builds incompressible, irrotational flows, in two dimensions or in three, by
+adding up elementary solutions, and redraws the streamlines every time the configuration changes.
 
 ## Getting started
 
 Run `PotentialFlowLab.exe`. It needs no installation; Windows 10/11 with an OpenGL 3.3 graphics
-driver is enough. To start from an example, pick one from the **Examples** menu (hover an entry
+driver is enough. The start screen asks for a **2D** or a **3D** flow (click a picture, or press 2
+or 3). **File → Start screen** comes back to it, and **File → New 3D window** (or **New 2D window**)
+opens the other mode beside the one you are in. The 3D mode has a chapter of its own, *3D flows*;
+the rest of this guide is about the 2D mode.
+
+To start from an example, pick one from the **Examples** menu (hover an entry
 for a short description); it replaces the current scene, view and View-menu settings in one
 click. The same scenes are in `examples/` as files, and any scene file can also be opened with
-**File → Open...** or dragged onto the exe.
+**File → Open...** or dragged onto the exe; it opens in the mode it was saved from.
 
 The window has four parts:
 
@@ -497,7 +502,8 @@ the element. The files open directly in Excel, MATLAB (`readtable`) or Python
 
 ### From the command line
 
-The same exports can be run without the interface, for example to regenerate figures:
+`PotentialFlowLab.exe --2d` and `--3d` go straight to a mode, without the start screen. So does a
+scene file. The same exports can be run without the interface, for example to regenerate figures:
 
 ```powershell
 PotentialFlowLab.exe examples\cylinder.json --export-image cylinder.png --export-field cylinder.csv --export-lines lines.csv --export-surface surface.csv
@@ -514,6 +520,69 @@ length and frame rate:
 ```powershell
 PotentialFlowLab.exe examples\lifting_cylinder.json --export-video lifting_cylinder.mp4 --video-seconds 10
 ```
+
+A 3D scene has `--export-image` only.
+
+## 3D flows
+
+The 3D mode adds up the same kind of elementary flows in space. The z axis points up. It opens with
+a sphere in a uniform stream; **File → New** gives an empty scene and **Examples** has more.
+
+### Looking around
+
+| Mouse or button | What it does |
+|---|---|
+| Drag | Turns the view about its centre. |
+| Right-drag, middle-drag or Shift + drag | Moves the view. |
+| Scroll | Zooms. |
+| Click a marker | Selects the element and shows it in the Elements panel. Delete removes it. |
+| **3D**, **Front**, **Side**, **Top** | Standard views; the last three are without perspective, so lengths can be compared. |
+| **Fit** | Shows the whole region from the current direction. |
+
+### Elements
+
+Click an icon on the left to add an element. All its parameters are in the panel on the right: drag
+a number to change it and the flow follows, or double-click it to type. The cross deletes the
+element. Undo and Redo (Ctrl+Z, Ctrl+Y) work as in 2D.
+
+| Element | Velocity potential | Parameters |
+|---|---|---|
+| Uniform flow | φ = **V∞** · r | Speed and direction |
+| Source / sink | φ = −Λ / 4πr | Volume flow rate Λ (negative: sink) and position |
+| Doublet | φ = μ cos θ / 4πr² | Strength μ, position and axis; θ is measured from the axis |
+| Symmetry wall | the images of the others | A point on the wall and its normal, which points into the fluid |
+
+Directions are two angles: the **azimuth**, counter-clockwise from +x seen from above, and the
+**elevation** above the horizontal. The default, 0° and 0°, is +x.
+
+- A doublet with its axis along the stream makes a **sphere** of radius R = (μ / 2πV∞)^(1/3).
+  Set **Sphere radius R** and the program works out μ.
+- A source in the stream makes a **half-body** whose radius tends to √(Λ / πV∞) downstream. A
+  source with an equal sink downstream makes a closed **Rankine ovoid**.
+- A wall mirrors every source and doublet behind it and keeps only the part of the uniform flow
+  along it. The region behind it is not part of the flow. The status bar shows the largest flow
+  through the walls, which should be 0 apart from rounding. Parallel walls would need endless
+  images; the program stops after a number of them and says so in a warning.
+
+### What is drawn
+
+- **Streamlines**, coloured by speed. They start on a grid across the stream. View → **Start on** can
+  use a single row instead, which gives a sheet that is easier to read, and **Row offset** moves it.
+  Without a uniform flow, they start at the sources and doublets.
+- **Body surfaces**, coloured by Cp = 1 − |V|²/V∞². The program finds the stagnation point on the
+  nose, follows the streamlines that leave it and joins them into a surface. The panel lists each
+  body with its highest speed and lowest Cp. A lone sphere is compared with the exact values,
+  1.5 V∞ and −1.25. *Open* means that the body runs out of the region.
+- **Stagnation points** as white balls, and **tracer particles** carried by the flow.
+
+View → **Region shown** sets the limits of the box. Streamlines, bodies and particles are worked out
+inside it.
+
+### Files
+
+3D scenes are JSON files too, with their own format name. **File → Export image (PNG)...** saves the
+view as shown, without the buttons. The 3D mode does not yet have vortices, wings or panel bodies,
+CSV export, recordings or the physics checks window.
 
 ## Verifying the physics
 

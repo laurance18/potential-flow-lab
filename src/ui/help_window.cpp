@@ -292,7 +292,13 @@ HelpWindow::HelpWindow() {
 
 HelpWindow::~HelpWindow() = default;
 
-void HelpWindow::openGuide() {
+void HelpWindow::openGuide(std::string_view chapter) {
+    const auto found = std::ranges::find(m_chapters, chapter, &Chapter::title);
+    if (found != m_chapters.end()) {
+        m_chapter = static_cast<std::size_t>(found - m_chapters.begin());
+        m_scrollToTop = true;
+        m_search[0] = '\0';
+    }
     m_guideOpen = true;
     m_focusGuide = true;
 }

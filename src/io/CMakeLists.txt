@@ -22,15 +22,22 @@ pfl_embed_resources(pfl_examples
         examples/panel_drawn_shape.json
         examples/thin_flat_plate.json
         examples/thin_naca2412.json
-        examples/thin_airfoil_and_body.json)
+        examples/thin_airfoil_and_body.json
+        examples/3d/sphere.json
+        examples/3d/rankine_half_body.json
+        examples/3d/rankine_ovoid.json
+        examples/3d/sphere_over_ground.json
+        examples/3d/two_spheres.json
+        examples/3d/source_and_sink.json)
 
 add_library(pfl_io STATIC
     scene_io.hpp scene_io.cpp
     examples.hpp examples.cpp
+    scene3d_io.hpp scene3d_io.cpp
     airfoil_io.hpp airfoil_io.cpp
     data_export.hpp data_export.cpp
     verification_checks.hpp verification_checks.cpp
     gif_writer.hpp gif_writer.cpp)
 target_include_directories(pfl_io PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(pfl_io PUBLIC pfl_core PRIVATE nlohmann_json::nlohmann_json pfl_examples)
+target_link_libraries(pfl_io PUBLIC pfl_core pfl_core3d PRIVATE nlohmann_json::nlohmann_json pfl_examples)
 pfl_set_warnings(pfl_io)

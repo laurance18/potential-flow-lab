@@ -1,0 +1,63 @@
+// mesh.hpp: triangles and lines for the 3D view, built from the flow's lines and surfaces. Still no
+// OpenGL here: render/scene3d_renderer.hpp uploads the vectors as they are.
+#pragma once
+
+#include "core3d/flow_field.hpp"
+#include "core3d/streamlines.hpp"
+#include "core3d/vec3.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+namespace pfl::flow3d {
+
+// 8-bit red, green, blue and alpha in memory order (ImGui's IM_COL32).
+using Color = std::uint32_t;
+constexpr Color rgba(unsigned r, unsigned g, unsigned b, unsigned a = 255) { return r | (g << 8) | (b << 16) | (a << 24); }
+
+// Blue (0) over cyan and yellow to red (1), as the tracer particles' shader.
+Color speedColor(double t);
+
+struct MeshVertex {
+    float position[3];
+    float normal[3];
+    Color color;
+};
+
+struct Mesh {
+    std::vector<MeshVertex> vertices;
+    std::vector<std::uint32_t> indices; // triangles
+
+    void clear() {
+        vertices.clear();
+        indices.clear();
+    }
+};
+
+struct LineVertex {
+    float position[3];
+    Color color;
+};
+
+// A round tube along `line`, coloured by `color` of the speed.
+void addTube(Mesh& mesh, const Streamline& line, double radius, const std::function<Color(double)>& color);
+
+// Cones along `line`, pointing with the flow, one every `spacing`.
+void addArrows(Mesh& mesh, const Streamline& line, double spacing, double size, const std::function<Color(double)>& color);
+
+void addCone(Mesh& mesh, Vec3 tip, Vec3 direction, double length, double radius, Color color);
+
+// A small ball, to mark a point.
+void addBall(Mesh& mesh, Vec3 center, double radius, Color color);
+
+// The body's surface coloured by `color` of the speed; an open end is covered with a flat grey cap.
+// Parts behind a wall are left out.
+void addBody(Mesh& mesh, const BodySurface& body, const FlowField& field, const std::function<Color(double)>& color);
+
+// A flat convex polygon.
+void addPolygon(Mesh& mesh, const std::vector<Vec3>& corners, Vec3 normal, Color color);
+
+void addLine(std::vector<LineVertex>& lines, Vec3 a, Vec3 b, Color color);
+
+} // namespace pfl::flow3d

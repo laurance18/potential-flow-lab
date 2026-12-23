@@ -29,7 +29,7 @@ constexpr wchar_t k_csvFilter[] = L"CSV files (*.csv)\0*.csv\0All files (*.*)\0*
 constexpr wchar_t k_mp4Filter[] = L"MP4 videos (*.mp4)\0*.mp4\0All files (*.*)\0*.*\0";
 constexpr wchar_t k_gifFilter[] = L"Animated GIFs (*.gif)\0*.gif\0All files (*.*)\0*.*\0";
 constexpr const char* k_usage =
-    "Usage: PotentialFlowLab.exe [scene.json] [--export-image out.png] [--export-field out.csv] "
+    "Usage: PotentialFlowLab.exe [--2d | --3d] [scene.json] [--export-image out.png] [--export-field out.csv] "
     "[--export-lines out.csv] [--export-surface out.csv] [--export-video out.mp4|out.gif "
     "[--video-seconds 6] [--video-fps 30]]";
 
@@ -125,6 +125,8 @@ CommandLine parseCommandLine() {
                 result.error = name + (seconds ? " needs a number of seconds from 0.1 to 3600."
                                                : " needs a whole number of frames per second from 1 to 120.");
             }
+        } else if (arg == L"--2d" || arg == L"--3d") {
+            result.mode = arg == L"--2d" ? AppMode::Flow2D : AppMode::Flow3D;
         } else if (arg.starts_with(L"--")) {
             result.error = "Unknown option " + name + ".\n\n" + k_usage;
         } else if (!result.scene) {
@@ -136,6 +138,24 @@ CommandLine parseCommandLine() {
         result.error = std::string("--video-seconds and --video-fps go with --export-video.\n\n") + k_usage;
     }
     return result;
+}
+
+bool openAnotherWindow(AppMode mode) {
+    std::array<wchar_t, 32768> exe{}; // the longest path Windows allows
+    const DWORD length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
+    if (length == 0 || length >= exe.size()) return false;
+    std::wstring command = L"\"" + std::wstring(exe.data()) + L"\""; // CreateProcessW may write to it
+    if (mode == AppMode::Flow2D) command += L" --2d";
+    if (mode == AppMode::Flow3D) command += L" --3d";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (CreateProcessW(exe.data(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process) == FALSE) {
+        return false;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
 }
 
 std::optional<std::filesystem::path> showOpenSceneDialog(GLFWwindow* owner) { return fileDialog(owner, false, {}); }

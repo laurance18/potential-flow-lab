@@ -5,12 +5,17 @@ configure_file("${PROJECT_SOURCE_DIR}/resources/app.rc.in" "${CMAKE_CURRENT_BINA
 add_executable(PotentialFlowLab
     main.cpp
     app.hpp app.cpp
+    app_mode.hpp
+    app_window.hpp app_window.cpp
+    start_screen.cpp
+    app2d.cpp
+    app3d.cpp
     platform_win32.hpp platform_win32.cpp
     gpu_monitor_win32.hpp gpu_monitor_win32.cpp
     mp4_writer_win32.hpp mp4_writer_win32.cpp
     video_recorder.hpp video_recorder.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
-target_link_libraries(PotentialFlowLab PRIVATE pfl_core pfl_render pfl_ui pfl_io pfl_imgui glfw comdlg32 ole32 windowscodecs pdh
+target_link_libraries(PotentialFlowLab PRIVATE pfl_core pfl_core3d pfl_render pfl_ui pfl_io pfl_imgui glfw comdlg32 ole32 windowscodecs pdh
                                                mfplat mfreadwrite mfuuid delayimp)
 pfl_set_warnings(PotentialFlowLab)
 

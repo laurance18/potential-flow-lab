@@ -19,7 +19,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "Deniz Işık"
-            VALUE "FileDescription",  "Potential Flow Lab - interactive 2D potential-flow simulator"
+            VALUE "FileDescription",  "Potential Flow Lab - interactive 2D and 3D potential-flow simulator"
             VALUE "FileVersion",      "@PROJECT_VERSION@"
             VALUE "InternalName",     "PotentialFlowLab"
             VALUE "LegalCopyright",   "Copyright (C) 2026 Deniz Işık"
