@@ -521,7 +521,7 @@ length and frame rate:
 PotentialFlowLab.exe examples\lifting_cylinder.json --export-video lifting_cylinder.mp4 --video-seconds 10
 ```
 
-A 3D scene has `--export-image` only.
+A 3D scene has the same options; `--export-surface` writes its bodies and wings.
 
 ## 3D flows
 
@@ -533,9 +533,10 @@ a sphere in a uniform stream; **File → New** gives an empty scene and **Exampl
 | Mouse or button | What it does |
 |---|---|
 | Drag | Turns the view about its centre. |
+| Drag a marker | Moves the element across the view. Seen from the front, the side or the top, that is along two axes only. |
 | Right-drag, middle-drag or Shift + drag | Moves the view. |
 | Scroll | Zooms. |
-| Click a marker | Selects the element and shows it in the Elements panel. Delete removes it. |
+| Click a marker | Selects the element and shows it in the Elements panel. Delete removes it. A selected element has three arrows, red, green and blue, to drag it along x, y or z, and a ring at the tip of its axis, to turn it. |
 | **3D**, **Front**, **Side**, **Top** | Standard views; the last three are without perspective, so lengths can be compared. |
 | **Fit** | Shows the whole region from the current direction. |
 
@@ -551,6 +552,10 @@ element. Undo and Redo (Ctrl+Z, Ctrl+Y) work as in 2D.
 | Source / sink | φ = −Λ / 4πr | Volume flow rate Λ (negative: sink) and position |
 | Doublet | φ = μ cos θ / 4πr² | Strength μ, position and axis; θ is measured from the axis |
 | Symmetry wall | the images of the others | A point on the wall and its normal, which points into the fluid |
+| Vortex line | φ = Γθ / 2π | Circulation Γ, a point on the line and its axis. The line is straight and endless |
+| Vortex ring | φ = −ΓΩ / 4π | Circulation Γ, radius, centre and axis; Ω is the solid angle the ring is seen under |
+| Wing | a lattice of vortex rings with a wake | Planform, span, chords, incidence, sweep, dihedral, twist, camber, position, attitude and number of panels |
+| Body | sources spread over the panels of its surface | Shape, length, width and height, incidence, position of the centre, attitude and number of panels |
 
 Directions are two angles: the **azimuth**, counter-clockwise from +x seen from above, and the
 **elevation** above the horizontal. The default, 0° and 0°, is +x.
@@ -559,35 +564,151 @@ Directions are two angles: the **azimuth**, counter-clockwise from +x seen from 
   Set **Sphere radius R** and the program works out μ.
 - A source in the stream makes a **half-body** whose radius tends to √(Λ / πV∞) downstream. A
   source with an equal sink downstream makes a closed **Rankine ovoid**.
-- A wall mirrors every source and doublet behind it and keeps only the part of the uniform flow
+- Vortices are right-handed: with the thumb along the axis, a positive Γ turns the flow the way the fingers
+  curl. So a vortex ring with Γ > 0 blows along its axis. The arrows on a line or ring show the direction of its
+  vorticity.
+- A vortex line along the stream makes the flow **wind round it** in corkscrews with a pitch of 4π²r²V∞/Γ.
+- A vortex ring that blows against the stream faster than the stream comes, Γ/2R > V∞, holds on to a **body of
+  fluid** that goes round and round with it, as a smoke ring does. The body surface shows how far it reaches.
+- A wall mirrors every other element behind it and keeps only the part of the uniform flow
   along it. The region behind it is not part of the flow. The status bar shows the largest flow
   through the walls, which should be 0 apart from rounding. Parallel walls would need endless
   images; the program stops after a number of them and says so in a warning.
+
+### Wings
+
+A wing needs a uniform flow to lift. It is a thin surface: it has a camber line but no thickness, like
+the thin airfoils of the 2D mode. **Planform** is *Tapered* (equal chords make a rectangle, a tip chord
+of 0 with sweep makes a delta) or *Elliptical*. **Camber m** and **Position p** are the first two digits of
+a NACA 4-digit airfoil: 2 and 4 for a NACA 2412. **Attitude and lattice** holds the bank (90° makes a
+fin), the heading and the number of panels. Add as many wings as you like: each feels the flow
+of all the others, and walls mirror them, which gives the ground effect.
+
+The program covers the surface with vortex rings (the **vortex lattice method**) and finds their strengths so
+that no air goes through the wing at one point of each panel. The status bar shows the largest flow that is
+left there. The rings of the last row trail straight downstream, which is the Kutta condition.
+
+Below the elements, **Wings** lists for each one:
+
+| Number | Meaning |
+|---|---|
+| α | Angle of attack of the root chord |
+| C_L | Lift, over ½ρV∞²S. S is the area of the flat planform |
+| C_Di | Induced drag, the drag that comes with lift on a finite span. It is negative when the others' flow pulls the wing forward |
+| C_m | Pitching moment about the quarter chord of the mean aerodynamic chord, positive nose up |
+| e | Span efficiency, C_L² / (π AR C_Di), for a wing on its own: 1 for an elliptical lift distribution |
+
+The plot shows the lift along the span; for a single wing the grey curve is the ellipse with the same lift.
+With several wings the panel also adds up their drag and compares it with the drag found from the wakes
+alone, which should agree.
+
+What the model leaves out:
+
+- **Stall.** Above about 12° a real wing starts to stall; the program warns but goes on calculating.
+- **Friction and form drag.** C_Di is the only drag it knows.
+- **Leading-edge vortices** on slender delta wings, which add lift in reality.
+- **Rolling up of the wake.** It stays flat and straight, which hardly changes the loads.
+- **Thickness.** Very close to the leading edge a few streamlines may slip between the panels.
+
+### Solid bodies
+
+A body is an **ellipsoid** of any length, width and height: a sphere, a cigar or a disc. Or, with **Shape** set to
+*Fuselage*, it has a round nose, a straight middle and a tail that narrows to a point; **Nose** and **Tail** say how
+much of the length they take. Unlike the bodies that
+sources and doublets make, it keeps its shape whatever flows past it, at any angle and beside anything else.
+**Attitude and panels** holds the bank, the heading and the number of panels.
+
+The program covers the surface with flat **source panels** and finds their strengths so that no air goes through
+the middle of any of them, together with the wings and with the images in the walls. Put the centre of a sphere on
+a wall for a **dome** on the ground.
+
+Below the elements, **Bodies** lists the highest speed and the lowest Cp of each one, and its loads:
+
+| Number | Meaning |
+|---|---|
+| α | Angle of attack of its length |
+| C_L, C_D | Force across the stream and along it, over ½ρV∞²S. S is the frontal area, π/4 · width · height |
+| C_m | Pitching moment about the centre, over ½ρV∞²S times the length, positive nose up |
+
+A body alone in the stream has no lift and no drag, whatever its angle (d'Alembert's paradox). But a long one at an
+angle is turned, further away from the stream: this is why airships need fins. Next to a wall, a wing or another
+body there are forces too: two spheres side by side attract each other.
+
+With the 16 × 24 panels of a new body, Cp is right to about 0.02 and the loads to a few percent. More panels do
+better; they slow down only the change of a parameter, not the moving picture, because what is drawn takes distant
+panels in groups (that changes the velocity by about 0.00001 V∞, while the loads, the status bar, the field and slice
+exports and the checks add up every panel). Very flat bodies need the most panels. What the model leaves out is friction and the wake behind a
+blunt body, so the pressure on the rear of a real one is lower. A wing must not go into a body, nor its wake run
+into one: the program warns.
 
 ### What is drawn
 
 - **Streamlines**, coloured by speed. They start on a grid across the stream. View → **Start on** can
   use a single row instead, which gives a sheet that is easier to read, and **Row offset** moves it.
-  Without a uniform flow, they start at the sources and doublets.
+  Without a uniform flow, they start at the sources, doublets and vortices.
 - **Body surfaces**, coloured by Cp = 1 − |V|²/V∞². The program finds the stagnation point on the
   nose, follows the streamlines that leave it and joins them into a surface. The panel lists each
   body with its highest speed and lowest Cp. A lone sphere is compared with the exact values,
-  1.5 V∞ and −1.25. *Open* means that the body runs out of the region.
+  1.5 V∞ and −1.25. *Open* means that the body runs out of the region. Solid bodies show their panels as thin lines.
+- **Wings**, coloured by ΔCp, the pressure below minus the pressure above. It peaks at the leading edge, and the
+  scale leaves out the highest 5% of the area. **Trailing vortices** are the orange tubes behind a wing, thicker
+  where they are stronger. A few more streamlines start round the wing tips.
+- **Vortices** as yellow tubes with arrows along their vorticity.
+- A **slice** (View → Slice): a cut across x, y or z, coloured by the speed, by Cp or by the *disturbance*
+  |V − V∞|, which is what the elements add to the uniform flow. A slice across x behind a wing shows its two tip
+  vortices that way. Drag the white arrows on its edge to move it. With the mouse over it, the status bar
+  shows the position, the velocity, its size and Cp at that point.
+- **Dye** (the last icon on the left): a rake, a line of emitters that release dye into the flow in light and dark
+  pulses, which stretch where the flow is fast. Drag its ends, or the line itself, across the view, or type the
+  coordinates under *Dye rakes* in the panel. Delete removes the rake under the mouse. Rakes are saved with the
+  scene.
 - **Stagnation points** as white balls, and **tracer particles** carried by the flow.
 
 View → **Region shown** sets the limits of the box. Streamlines, bodies and particles are worked out
 inside it.
 
+### Parameter sweeps
+
+**View → Parameter sweep...** takes one parameter of one element from one value to another, for example the
+incidence of a wing from −4° to 12°.
+
+- **Play** moves it in the view, back and forth or over again, and the flow follows. Stopping leaves it where it is.
+- **Calculate** works out the flow at each of **Steps** values, without changing the scene, and plots the result: the lift
+  C_L, the induced drag C_Di, the drag polar (C_Di against C_L), the pitching moment, the side force or the span
+  efficiency of every wing, or the highest speed, lowest Cp and length of every body, and the loads on the solid ones.
+- **Export CSV...** saves all of these, and the stagnation points, at each step.
+
 ### Files
 
 3D scenes are JSON files too, with their own format name. **File → Export image (PNG)...** saves the
-view as shown, without the buttons. The 3D mode does not yet have vortices, wings or panel bodies,
-CSV export, recordings or the physics checks window.
+view as shown, without the buttons. The File menu also exports the numbers as CSV:
+
+| Export | Rows |
+|---|---|
+| Field data | The velocity, speed and Cp on a grid, 61 points along the longest side of the region |
+| Slice | The same on the slice shown |
+| Streamlines | Every point of every streamline, with its speed and Cp |
+| Surfaces | Points on the bodies with their speed and Cp (`solid` rows are the panels of solid bodies), and the ΔCp of each panel of the wings |
+| Wing loads | c_l, the chord and the circulation along the span, with C_L, C_Di, C_m and e of the wing |
+
+### Recording
+
+**File → Record animation (MP4, GIF)...** records the moving 3D view, without its buttons, as in the 2D
+mode. It can play the parameter sweep once over the video, and **Turn the view once round** turns it evenly
+about the vertical axis; a GIF of that loops without a jump. **View → Performance stats** (Ctrl+Shift+F) shows
+the frame rate and the load of the graphics card.
+
+### Physics checks and help
+
+**Verify → Physics checks...** (F5) runs 36 checks of the 3D mode against exact results; see *Verifying the
+physics*. **Help → Sign conventions...** and **Keyboard shortcuts...** list those of the 3D mode.
+
+The 3D mode does not yet have thick wings.
 
 ## Verifying the physics
 
 **Verify → Physics checks...** (F5) tests the program against potential-flow theory, in front of
-you. Each of the 61 checks runs the program's own code and compares the result with the exact one,
+you. In the 2D mode, each of the 61 checks runs the program's own code and compares the result with the exact one,
 written out separately, mostly in polar form, without using the program's equations. The checks are
 in ten groups:
 
@@ -615,6 +736,21 @@ Click a check to open it. You see what theory says, how the program was tested, 
 numbers next to the exact ones, the error and the tolerance. **Show in plot** loads that flow into
 the plot, so you can look at it and change it. **Copy report** copies every result as plain text,
 for example for a lab report. The same checks run in the unit tests (`tests/test_verification.cpp`).
+
+The 3D mode has 36 checks of its own, in the same window:
+
+| Group | What is checked |
+|---|---|
+| Elementary flows | Uniform flow, source, doublet and straight vortex on a grid across the region; the flow through closed surfaces; a vortex ring on its axis and against the Biot–Savart integral; V = ∇φ, div V = 0 and curl V = 0 for a scene with every kind of element |
+| Sphere and other bodies | The flow round a sphere, its stagnation points, its traced surface with Cp = 1 − (9/4) sin² θ, no force on it (d'Alembert), Stokes's stream function along streamlines, and the Rankine half-body and ovoid |
+| Vortices and dye in a stream | The pitch of the corkscrews round a vortex, the stagnation points of a vortex ring in a stream, and dye against the stream function |
+| Walls | A source and a vortex above the ground, a source between two walls, and no flow through a slanted wall |
+| Wings | No flow through the panels, the circulation round four sections, thin-airfoil theory for a very long wing, the lift slope of short rectangular wings against lifting-surface theory, the least drag C_L²/(π AR) of an elliptical wing, and the drag on the panels against the drag in the wake |
+| Solid bodies | Cp on a sphere and on an ellipsoid at an angle, made of source panels, against the exact flow; no force on the ellipsoid but Munk's moment; the middle of a long fuselage against a cylinder; and no flow through a body and a wing beside it, above the ground |
+| Symmetry, saving | A turned scene gives the turned flow; a saved scene comes back complete |
+
+Wings and solid bodies are calculated with a finite number of panels, so their checks agree to about 0.1% and 1%, not to rounding.
+**Show in the view** loads the flow of a check (`tests/test_verification3d.cpp` runs them in the unit tests).
 
 ## Help menu
 

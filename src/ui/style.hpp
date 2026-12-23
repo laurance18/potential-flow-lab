@@ -19,8 +19,9 @@ inline constexpr ImU32 k_sectorColor = IM_COL32(90, 205, 225, 255);
 inline constexpr ImU32 k_wallColor = IM_COL32(235, 235, 235, 255);
 inline constexpr ImU32 k_uniformColor = IM_COL32(235, 235, 235, 255);
 inline constexpr ImU32 k_panelColor = IM_COL32(150, 195, 255, 255);     // panel bodies: outline and markers
+inline constexpr ImU32 k_solidBodyColor = k_panelColor;                 // 3D: solid bodies
 inline constexpr ImU32 k_panelFillColor = IM_COL32(44, 50, 64, 255);   // ... and the solid inside
-inline constexpr ImU32 k_sheetColor = IM_COL32(255, 205, 140, 255);     // thin airfoils: the camber line
+inline constexpr ImU32 k_sheetColor = IM_COL32(255, 205, 140, 255);     // thin airfoils: the camber line; wings
 
 // Bodies in the surface-pressure panel, in this fixed order (identity, not rank).
 inline constexpr std::array<ImU32, 8> k_bodyColors = {
@@ -37,6 +38,10 @@ inline ImU32 dyeColor(std::size_t rake) { return k_dyeColors[rake % k_dyeColors.
 // red towards Cp = 1 (stagnation) and blue towards `lowest` (< 0, the strongest suction shown).
 // Values beyond either end take the end colour.
 ImU32 pressureColor(double cp, double lowest, float alpha = 1.0f);
+
+// Colour for the pressure difference across a wing: a neutral grey at 0, amber towards `top` (> 0, it lifts)
+// and violet towards -top.
+ImU32 loadingColor(double deltaCp, double top);
 
 // DPI scale of the UI (1 at 96 dpi).
 inline float uiScale() { return ImGui::GetStyle().FontScaleDpi; }
@@ -62,6 +67,9 @@ void drawPlaceToolIcon(ImDrawList* dl, ImVec2 centre, float size, bool on);
 
 // Toolbar icon for the dye rake tool: a rake with streaks trailing from it.
 void drawDyeRakeIcon(ImDrawList* dl, ImVec2 centre, float size);
+
+// Toolbar icon for a wing of the 3D mode: a swept planform with its trailing vortices.
+void drawWingIcon(ImDrawList* dl, ImVec2 centre, float size);
 
 // Toolbar icon for an element type, fitted in a square of side `size` centred on `centre`.
 void drawToolIcon(ImDrawList* dl, ImVec2 centre, float size, ElementKind kind);

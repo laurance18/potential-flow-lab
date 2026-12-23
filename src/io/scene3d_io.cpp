@@ -5,7 +5,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <numbers>
 #include <sstream>
@@ -44,7 +46,66 @@ constexpr Example3D k_examples[] = {
      "Two doublets across the stream. The flow is fastest between them. Each one disturbs the other,\n"
      "so the bodies are only nearly spheres."},
     {"source_and_sink.json", "Source and sink", "A source Λ = 4π and an equal sink, without a stream."},
+    {"vortex_ring.json", "Vortex ring",
+     "A ring of radius 1 and Γ = 5 that blows against a stream V∞ = 1. At its centre the flow is Γ/2R = 2.5, faster\n"
+     "than the stream, so fluid goes round and round with the ring, as in a smoke ring. View → Body surfaces shows it."},
+    {"vortex_ring_ground.json", "Vortex ring over the ground",
+     "A ring blowing down on a wall, without a stream. The flow spreads out along the wall."},
+    {"swirling_flow.json", "Swirling flow",
+     "A vortex line Γ = 6 along a stream V∞ = 1. Each streamline is a corkscrew with a pitch of 4π²r²V∞/Γ."},
+    {"wing_rectangular.json", "Wing: rectangular",
+     "A flat wing of aspect ratio 5 at α = 6°. The pressure difference drives air round the tips, which\n"
+     "leaves two trailing vortices, lowers the lift and causes induced drag."},
+    {"wing_tip_dye.json", "Wing: dye at the tips",
+     "Dye released just ahead of both tips. The flow round the tips, from the high pressure below the wing to the\n"
+     "low pressure above it, winds it up behind the wing."},
+    {"wing_swept.json", "Wing: swept and tapered",
+     "28° sweep, 5° dihedral, a NACA 24xx mean line and 3° of washout (tips turned nose down)."},
+    {"wing_delta.json", "Wing: delta",
+     "A slender triangle at α = 8°. On a real delta wing the flow leaves the sharp leading edges and rolls\n"
+     "up into vortices that add lift; potential flow does not show them."},
+    {"wing_elliptical.json", "Wing: elliptical",
+     "The planform with the least induced drag: its span efficiency is 1 and C_Di = C_L²/(π AR)."},
+    {"wing_and_tail.json", "Wing and tail",
+     "The tail at 0° sits in the downwash of the wing, so the stream meets it from above and pushes it down."},
+    {"wing_ground_effect.json", "Wing in ground effect",
+     "A wing 0.6 chords above a wall. Its image pushes the tip vortices apart: more lift for less drag.\n"
+     "Drag the wall's z₀ down to see the effect fade."},
+    {"wing_formation.json", "Two wings in formation",
+     "The rear wing flies in the upwash beside the other's tip vortex and needs less thrust, as birds in a V."},
+    {"body_ellipsoid.json", "Body: ellipsoid",
+     "An ellipsoid at 15° to the stream, solved with source panels. The flow stops below its nose and above its tail,\n"
+     "so nothing lifts it or holds it back, but the pressures there turn it broadside on."},
+    {"body_fuselage.json", "Body: fuselage",
+     "A fuselage at 6° to the stream. The flow speeds up where the nose turns into the straight middle, and slows down\n"
+     "towards the end of the tail. Without a wing or a tailplane the stream turns its nose up further."},
+    {"body_dome.json", "Body: dome on the ground",
+     "The upper half of a sphere on a wall. With its image it is a whole sphere, so the flow is 1.5 V∞ over the top."},
+    {"body_and_wing.json", "Body beside a wing",
+     "A tank below a wing, as an aircraft carries them. The flow speeds up in the gap, which costs the wing some lift."},
 };
+
+constexpr std::array<std::pair<SliceAxis, const char*>, 3> k_sliceAxes = {{{SliceAxis::X, "x"}, {SliceAxis::Y, "y"}, {SliceAxis::Z, "z"}}};
+constexpr std::array<std::pair<SliceQuantity, const char*>, 3> k_sliceQuantities = {
+    {{SliceQuantity::Speed, "speed"}, {SliceQuantity::Pressure, "cp"}, {SliceQuantity::Disturbance, "disturbance"}}};
+
+constexpr std::array<std::pair<BodyShape, const char*>, 2> k_bodyShapes = {{{BodyShape::Ellipsoid, "ellipsoid"}, {BodyShape::Fuselage, "fuselage"}}};
+
+// The name of `value` in one of the tables above.
+template <typename Value, std::size_t N>
+std::string nameOf(const std::array<std::pair<Value, const char*>, N>& names, Value value) {
+    return std::ranges::find(names, value, [](const auto& entry) { return entry.first; })->second;
+}
+
+// The value named by j[key], or `otherwise` without that key. Throws for a name that is not in the table.
+template <typename Value, std::size_t N>
+Value valueNamed(const std::array<std::pair<Value, const char*>, N>& names, const json& j, const char* key, Value otherwise) {
+    if (!j.contains(key)) return otherwise;
+    const std::string name = j.at(key).get<std::string>();
+    const auto known = std::ranges::find(names, name, [](const auto& entry) { return std::string(entry.second); });
+    if (known == names.end()) throw std::runtime_error(std::string("unknown ") + key + " \"" + name + "\"");
+    return known->first;
+}
 
 json directionToJson(json j, Direction d) {
     j["azimuth_deg"] = d.azimuth * k_degrees;
@@ -63,6 +124,56 @@ json elementToJson(const SceneElement& element) {
         return directionToJson({{"type", "doublet"}, {"strength", e->strength}, {"x", e->position.x}, {"y", e->position.y}, {"z", e->position.z}},
                                e->axis);
     }
+    if (const auto* e = std::get_if<VortexLine>(&element)) {
+        return directionToJson(
+            {{"type", "vortex_line"}, {"circulation", e->circulation}, {"x", e->position.x}, {"y", e->position.y}, {"z", e->position.z}}, e->axis);
+    }
+    if (const auto* e = std::get_if<VortexRing>(&element)) {
+        return directionToJson({{"type", "vortex_ring"},
+                                {"circulation", e->circulation},
+                                {"radius", e->radius},
+                                {"x", e->position.x},
+                                {"y", e->position.y},
+                                {"z", e->position.z}},
+                               e->axis);
+    }
+    if (const auto* e = std::get_if<Wing>(&element)) {
+        return {{"type", "wing"},
+                {"x", e->position.x},
+                {"y", e->position.y},
+                {"z", e->position.z},
+                {"planform", e->planform == Planform::Elliptical ? "elliptical" : "tapered"},
+                {"span", e->span},
+                {"root_chord", e->rootChord},
+                {"tip_chord", e->tipChord},
+                {"sweep_deg", e->sweep * k_degrees},
+                {"dihedral_deg", e->dihedral * k_degrees},
+                {"incidence_deg", e->incidence * k_degrees},
+                {"twist_deg", e->twist * k_degrees},
+                {"bank_deg", e->bank * k_degrees},
+                {"heading_deg", e->heading * k_degrees},
+                {"naca_camber", e->nacaCamber},
+                {"naca_position", e->nacaPosition},
+                {"chord_panels", e->chordPanels},
+                {"span_panels", e->spanPanels}};
+    }
+    if (const auto* e = std::get_if<Body>(&element)) {
+        return {{"type", "body"},
+                {"shape", nameOf(k_bodyShapes, e->shape)},
+                {"x", e->position.x},
+                {"y", e->position.y},
+                {"z", e->position.z},
+                {"length", e->length},
+                {"width", e->width},
+                {"height", e->height},
+                {"incidence_deg", e->incidence * k_degrees},
+                {"bank_deg", e->bank * k_degrees},
+                {"heading_deg", e->heading * k_degrees},
+                {"nose_share", e->noseShare},
+                {"tail_share", e->tailShare},
+                {"length_panels", e->lengthPanels},
+                {"round_panels", e->roundPanels}};
+    }
     const auto& e = std::get<SymmetryPlane>(element);
     return directionToJson({{"type", "wall"}, {"x", e.point.x}, {"y", e.point.y}, {"z", e.point.z}}, e.normal);
 }
@@ -73,18 +184,58 @@ SceneElement elementFromJson(const json& j) {
     const auto num = [&j](const char* key) { return j.at(key).get<double>(); };
     const auto point = [&num] { return Vec3{num("x"), num("y"), num("z")}; };
     const auto direction = [&num] { return Direction{num("azimuth_deg") / k_degrees, num("elevation_deg") / k_degrees}; };
+    const auto angle = [&j](const char* key, double otherwise) { return j.contains(key) ? j.at(key).get<double>() / k_degrees : otherwise; };
     if (type == "uniform") return UniformFlow{.speed = num("speed"), .direction = direction()};
     if (type == "source") return PointSource{.strength = num("strength"), .position = point()};
     if (type == "doublet") return PointDoublet{.strength = num("strength"), .position = point(), .axis = direction()};
     if (type == "wall") return SymmetryPlane{.point = point(), .normal = direction()};
+    if (type == "vortex_line") return VortexLine{.circulation = num("circulation"), .position = point(), .axis = direction()};
+    if (type == "vortex_ring") {
+        return VortexRing{.circulation = num("circulation"), .position = point(), .axis = direction(), .radius = num("radius")};
+    }
+    if (type == "wing") {
+        Wing w{.position = point(), .span = num("span"), .rootChord = num("root_chord")};
+        const std::string planform = j.value("planform", std::string("tapered"));
+        if (planform == "elliptical") w.planform = Planform::Elliptical;
+        else if (planform != "tapered") throw std::runtime_error("unknown planform \"" + planform + "\"");
+        w.tipChord = j.value("tip_chord", w.rootChord);
+        w.sweep = angle("sweep_deg", w.sweep);
+        w.dihedral = angle("dihedral_deg", w.dihedral);
+        w.incidence = angle("incidence_deg", w.incidence);
+        w.twist = angle("twist_deg", w.twist);
+        w.bank = angle("bank_deg", w.bank);
+        w.heading = angle("heading_deg", w.heading);
+        w.nacaCamber = j.value("naca_camber", w.nacaCamber);
+        w.nacaPosition = j.value("naca_position", w.nacaPosition);
+        w.chordPanels = j.value("chord_panels", w.chordPanels);
+        w.spanPanels = j.value("span_panels", w.spanPanels);
+        return w;
+    }
+    if (type == "body") {
+        Body b{.position = point(), .length = num("length"), .width = num("width"), .height = num("height")};
+        b.incidence = angle("incidence_deg", b.incidence);
+        b.bank = angle("bank_deg", b.bank);
+        b.heading = angle("heading_deg", b.heading);
+        b.shape = valueNamed(k_bodyShapes, j, "shape", b.shape);
+        b.noseShare = j.value("nose_share", b.noseShare);
+        b.tailShare = j.value("tail_share", b.tailShare);
+        b.lengthPanels = j.value("length_panels", b.lengthPanels);
+        b.roundPanels = j.value("round_panels", b.roundPanels);
+        return b;
+    }
     throw std::runtime_error("unknown element type \"" + type + "\"");
 }
 
+json rakeToJson(const DyeRake& r) {
+    return {{"x1", r.start.x}, {"y1", r.start.y}, {"z1", r.start.z}, {"x2", r.end.x}, {"y2", r.end.y}, {"z2", r.end.z}, {"emitters", r.emitters}};
+}
+
+DyeRake rakeFromJson(const json& j) {
+    const auto num = [&j](const char* key) { return j.at(key).get<double>(); };
+    return {.start = {num("x1"), num("y1"), num("z1")}, .end = {num("x2"), num("y2"), num("z2")}, .emitters = j.value("emitters", DyeRake{}.emitters)};
+}
+
 json viewToJson(const ViewSettings& v) {
-    const char* seeds = "grid";
-    for (const auto& [value, name] : k_seedPatterns) {
-        if (value == v.seeds) seeds = name;
-    }
     return {{"x_min", v.box.min.x},
             {"x_max", v.box.max.x},
             {"y_min", v.box.min.y},
@@ -99,7 +250,7 @@ json viewToJson(const ViewSettings& v) {
               {"elevation_deg", v.camera.elevation * k_degrees},
               {"distance", v.camera.distance},
               {"orthographic", v.camera.orthographic}}},
-            {"streamline_seeds", seeds},
+            {"streamline_seeds", nameOf(k_seedPatterns, v.seeds)},
             {"streamline_density", v.density},
             {"sheet_offset", v.sheetOffset},
             {"streamlines", v.showStreamlines},
@@ -107,6 +258,13 @@ json viewToJson(const ViewSettings& v) {
             {"bodies", v.showBodies},
             {"particles", v.showParticles},
             {"stagnation_points", v.showStagnationPoints},
+            {"wings", v.showWings},
+            {"wakes", v.showWakes},
+            {"slice",
+             {{"show", v.slice.show},
+              {"axis", nameOf(k_sliceAxes, v.slice.axis)},
+              {"position", v.slice.position},
+              {"quantity", nameOf(k_sliceQuantities, v.slice.quantity)}}},
             {"show_images", v.showImages},
             {"axes", v.showAxes}};
 }
@@ -127,11 +285,13 @@ ViewSettings viewFromJson(const json& j) {
     } else {
         v.camera.frame(v.box, 1.4);
     }
-    if (j.contains("streamline_seeds")) {
-        const std::string name = j.at("streamline_seeds").get<std::string>();
-        const auto known = std::ranges::find(k_seedPatterns, name, [](const auto& entry) { return std::string(entry.second); });
-        if (known == k_seedPatterns.end()) throw std::runtime_error("unknown streamline_seeds \"" + name + "\"");
-        v.seeds = known->first;
+    v.seeds = valueNamed(k_seedPatterns, j, "streamline_seeds", v.seeds);
+    if (j.contains("slice")) {
+        const json& s = j.at("slice");
+        v.slice.show = s.value("show", true);
+        v.slice.axis = valueNamed(k_sliceAxes, s, "axis", v.slice.axis);
+        v.slice.position = s.value("position", v.slice.position);
+        v.slice.quantity = valueNamed(k_sliceQuantities, s, "quantity", v.slice.quantity);
     }
     v.density = j.value("streamline_density", v.density);
     v.sheetOffset = j.value("sheet_offset", v.sheetOffset);
@@ -140,6 +300,8 @@ ViewSettings viewFromJson(const json& j) {
     v.showBodies = j.value("bodies", v.showBodies);
     v.showParticles = j.value("particles", v.showParticles);
     v.showStagnationPoints = j.value("stagnation_points", v.showStagnationPoints);
+    v.showWings = j.value("wings", v.showWings);
+    v.showWakes = j.value("wakes", v.showWakes);
     v.showImages = j.value("show_images", v.showImages);
     v.showAxes = j.value("axes", v.showAxes);
     return v;
@@ -158,6 +320,7 @@ void checkView(const ViewSettings& v) {
     if (v.density < 1 || v.density > k_maxDensity || !std::isfinite(v.sheetOffset)) {
         throw std::runtime_error("streamline_density must be from 1 to " + std::to_string(k_maxDensity) + " and sheet_offset finite");
     }
+    if (!std::isfinite(v.slice.position)) throw std::runtime_error("the slice's position must be finite");
 }
 
 std::optional<std::string> readFile(const std::filesystem::path& path) {
@@ -176,7 +339,12 @@ using nlohmann::json;
 std::string scene3dToJson(const flow3d::Scene& scene) {
     json elements = json::array();
     for (const flow3d::SceneElement& e : scene.elements) elements.push_back(flow3d::elementToJson(e));
-    const json doc = {{"format", flow3d::k_format3d}, {"version", flow3d::k_version}, {"elements", elements}, {"view", flow3d::viewToJson(scene.view)}};
+    json doc = {{"format", flow3d::k_format3d}, {"version", flow3d::k_version}, {"elements", elements}, {"view", flow3d::viewToJson(scene.view)}};
+    if (!scene.rakes.empty()) {
+        json rakes = json::array();
+        for (const flow3d::DyeRake& r : scene.rakes) rakes.push_back(flow3d::rakeToJson(r));
+        doc["dye_rakes"] = rakes;
+    }
     return doc.dump(2);
 }
 
@@ -203,6 +371,19 @@ Scene3DLoadResult scene3dFromJson(std::string_view text) {
                 throw std::runtime_error(where + e.what());
             }
             if (const auto error = flow3d::elementError(scene.elements.back())) throw std::runtime_error(where + *error);
+        }
+        if (doc.contains("dye_rakes")) {
+            const json& rakes = doc.at("dye_rakes");
+            if (!rakes.is_array()) throw std::runtime_error("\"dye_rakes\" must be an array");
+            for (std::size_t i = 0; i < rakes.size(); ++i) {
+                const std::string where = "dye rake #" + std::to_string(i + 1) + ": ";
+                try {
+                    scene.rakes.push_back(flow3d::rakeFromJson(rakes[i]));
+                } catch (const std::exception& e) {
+                    throw std::runtime_error(where + e.what());
+                }
+                if (const auto error = flow3d::dyeRakeError(scene.rakes.back())) throw std::runtime_error(where + *error);
+            }
         }
         scene.view = flow3d::viewFromJson(doc.contains("view") ? doc.at("view") : json::object());
         try {

@@ -1,0 +1,9 @@
+{
+  "format": "pfl-scene-3d",
+  "version": 1,
+  "elements": [
+    {"type": "uniform", "speed": 1, "azimuth_deg": 0, "elevation_deg": 0},
+    {"type": "body", "shape": "fuselage", "x": 0, "y": 0, "z": 0, "length": 5, "width": 0.7, "height": 0.8, "incidence_deg": 6, "nose_share": 0.16, "tail_share": 0.4, "length_panels": 24, "round_panels": 24}
+  ],
+  "view": {"x_min": -3.5, "x_max": 3.5, "y_min": -2, "y_max": 2, "z_min": -1.5, "z_max": 1.5, "camera": {"x": 0, "y": 0, "z": 0, "azimuth_deg": -125, "elevation_deg": 18, "distance": 10.5}, "streamline_seeds": "vertical", "streamline_density": 13, "sheet_offset": 0}
+}

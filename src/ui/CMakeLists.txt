@@ -8,6 +8,7 @@ pfl_embed_resources(pfl_docs
 add_library(pfl_ui STATIC
     style.hpp style.cpp
     main_menu.hpp main_menu.cpp
+    menu_status.hpp menu_status.cpp
     elements_menu.hpp elements_menu.cpp
     toolbar.hpp toolbar.cpp
     parameter_dialog.hpp parameter_dialog.cpp
@@ -20,6 +21,7 @@ add_library(pfl_ui STATIC
     help_window.hpp help_window.cpp
     start_view.hpp start_view.cpp
     viewport3d.hpp viewport3d.cpp
+    sweep_window3d.hpp sweep_window3d.cpp
     panels3d.hpp panels3d.cpp)
 target_include_directories(pfl_ui PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(pfl_ui PUBLIC pfl_core pfl_core3d pfl_imgui PRIVATE pfl_io pfl_docs)

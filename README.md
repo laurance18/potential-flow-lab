@@ -12,19 +12,33 @@ parallel, with the same results as on one core, and panel bodies are summed by g
 series near them.
 
 The program opens on a start screen with a choice between the two modes; each can also open the
-other in a second window. The 2D mode is the full program and the 3D mode is a first version.
+other in a second window.
 
 ### 3D mode
 
-- Uniform flow, point sources and sinks, doublets (spheres) and symmetry walls with images, in any
-  direction; every parameter is live in the Elements panel, with undo and redo.
+- Uniform flow, point sources and sinks, doublets (spheres), vortex lines and rings, and symmetry walls with
+  images, in any direction. Move and turn them with the mouse in the view, or change every parameter live in
+  the Elements panel, with undo and redo.
+- **Wings** of any span, taper, sweep, dihedral, twist and NACA camber, or elliptical, solved with the
+  vortex lattice method: lift, induced drag, pitching moment, span efficiency and the lift along the span.
+  Several wings and walls act on each other (tail in the downwash, formation flight, ground effect).
+- **Solid bodies**: ellipsoids and fuselages of any proportions at any angle, solved with source panels together with the wings and
+  walls: surface Cp, forces and pitching moment.
 - A camera to turn, move and zoom, with front, side and top views, in perspective or not.
 - Streamlines as tubes coloured by speed, from a grid across the stream or a single sheet; tracer
-  particles; stagnation points.
+  particles; dye rakes; stagnation points.
+- A movable slice coloured by speed, Cp or the disturbance of the stream, with the flow under the mouse in the
+  status bar.
 - Body surfaces (sphere, Rankine half-body and ovoid, a sphere near the ground, ...) traced from
   their stagnation points and coloured by Cp, with the highest speed and lowest Cp of each; a
   sphere is shown beside its exact values, 1.5 V∞ and −1.25.
-- Example scenes, JSON scene files of its own, and PNG images, also from the command line.
+- **Parameter sweeps**: play any parameter in the view, or plot the lift curve, drag polar, moment, span efficiency
+  or lowest Cp against it.
+- Exports, also from the command line: PNG images, CSV data (field, slice, streamlines, surfaces, wing loads,
+  sweeps) and MP4 or GIF recordings, which can play a sweep and turn the view once round.
+- **Verify** (F5): 36 checks against exact results: Biot–Savart, the sphere and Rankine bodies, wall images,
+  thin-airfoil theory, elliptical wings, ellipsoids, ...
+- Example scenes and JSON scene files of its own.
 
 ### 2D mode
 
@@ -124,6 +138,9 @@ cmake --build --preset debug            # or: cmake --build --preset release
 ctest --preset debug                    # unit tests (doctest), also: ctest --preset release
 ```
 
+GitHub Actions builds every push on Windows, runs the tests and keeps the .exe as a download
+(`.github/workflows/windows.yml`).
+
 A plain PowerShell works; you don't need a Developer Prompt. Outputs land in
 `build\msvc\bin\<Config>\`.
 
@@ -196,8 +213,8 @@ As a final check, copy the exe alone into an empty folder on another PC and doub
 ```
 src/core/     pure math/physics (no OpenGL/ImGui): flow elements, superposition, wall images,
               scene model and warnings, undo history, RK4 streamlines, tracer particles
-src/core3d/   the same for the 3D mode: elements, images, stagnation points, streamlines, body
-              surfaces, particles, camera and the meshes to draw
+src/core3d/   the same for the 3D mode: elements, images, wings (vortex lattice), solid bodies (source panels),
+              stagnation points, streamlines, body surfaces, particles, camera and the meshes to draw
 src/render/   OpenGL wrappers: shaders (with error logs), buffers, framebuffer, particle layer,
               3D scene
 src/ui/       ImGui/ImPlot: start screen, menus, toolbar, parameter dialog, plot view, 3D view and

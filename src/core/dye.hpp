@@ -18,6 +18,9 @@
 //
 // The dye already released moves on every core, each point on its own; new releases follow on the
 // calling thread. The callables must be safe to call from several threads at once.
+//
+// The dye itself is the same in the plane and in space: the Basic... templates take the type of a position and
+// that of the bounds. The names without Basic are the 2D mode's; the 3D mode's are in core3d/dye.hpp.
 #pragma once
 
 #include "core/parallel.hpp"
@@ -52,26 +55,30 @@ std::vector<Vec2> emitterPositions(const DyeRake& rake);
 // Why the rake is invalid, or nullopt if it is fine.
 std::optional<std::string> dyeRakeError(const DyeRake& rake);
 
-struct DyeEmitter {
-    Vec2 position;
+template <typename Vec>
+struct BasicDyeEmitter {
+    Vec position;
     std::size_t colour = 0; // the rake's index, for its colour
 };
 
-struct DyePoint {
-    Vec2 pos;
+template <typename Vec>
+struct BasicDyePoint {
+    Vec pos;
     double age = 0.0;
     std::uint32_t serial = 0; // release number within its streak
     bool alive = true;
 };
 
-struct DyeStreak {
+template <typename Vec>
+struct BasicDyeStreak {
     std::size_t colour = 0;
     bool attached = true;          // still fed by an emitter
-    std::deque<DyePoint> points;   // oldest first
+    std::deque<BasicDyePoint<Vec>> points;   // oldest first
 };
 
-struct DyeSettings {
-    Rect bounds{{-4.0, -2.5}, {4.0, 2.5}};
+template <typename Bounds>
+struct BasicDyeSettings {
+    Bounds bounds;
     double maxAge = 12.0;
     double releaseInterval = 1.0 / 30.0;
     double maxStepLength = 0.01;
@@ -79,54 +86,79 @@ struct DyeSettings {
     int maxReleasesPerStep = 8; // a long step releases at most this many points per emitter
 };
 
-class DyeSystem {
+template <typename Vec, typename Bounds>
+class BasicDyeSystem {
 public:
+    using Emitter = BasicDyeEmitter<Vec>;
+    using Point = BasicDyePoint<Vec>;
+    using Streak = BasicDyeStreak<Vec>;
+    using Settings = BasicDyeSettings<Bounds>;
+
     // Advances the dye by dt and releases new points from `emitters` (in the same order every step
-    // while they are attached). `velocity` is any callable Vec2 -> Vec2 and `isValid` any callable
-    // Vec2 -> bool; an emitter at an invalid position releases nothing.
+    // while they are attached). `velocity` is any callable Vec -> Vec and `isValid` any callable
+    // Vec -> bool; an emitter at an invalid position releases nothing.
     template <typename VelocityFn, typename ValidFn>
-    void step(double dt, std::span<const DyeEmitter> emitters, const VelocityFn& velocity, const ValidFn& isValid);
+    void step(double dt, std::span<const Emitter> emitters, const VelocityFn& velocity, const ValidFn& isValid) {
+        step(dt, emitters, velocity, isValid, [this](Vec) { return m_settings.maxStepLength; });
+    }
+    // The same with the longest sub-step from each place, any callable Vec -> double, for a flow that turns
+    // more sharply in some places.
+    template <typename VelocityFn, typename ValidFn, typename StepFn>
+    void step(double dt, std::span<const Emitter> emitters, const VelocityFn& velocity, const ValidFn& isValid, const StepFn& maxStep);
 
     // Stops feeding every streak; the next step starts new ones.
-    void detach();
-    void clear();
+    void detach() {
+        for (std::size_t i = 0; i < m_attached; ++i) m_streaks[i].attached = false;
+        m_attached = 0;
+    }
+    void clear() {
+        m_streaks.clear();
+        m_attached = 0;
+        m_sinceRelease = 0.0;
+    }
 
-    DyeSettings& settings() { return m_settings; }
-    const DyeSettings& settings() const { return m_settings; }
-    std::span<const DyeStreak> streaks() const { return m_streaks; }
+    Settings& settings() { return m_settings; }
+    const Settings& settings() const { return m_settings; }
+    std::span<const Streak> streaks() const { return m_streaks; }
 
 private:
-    DyeSettings m_settings;
-    std::vector<DyeStreak> m_streaks; // attached ones first, in emitter order
+    Settings m_settings;
+    std::vector<Streak> m_streaks; // attached ones first, in emitter order
     std::size_t m_attached = 0;
     double m_sinceRelease = 0.0;
-    std::vector<DyePoint*> m_moving; // the living points, during step()
+    std::vector<Point*> m_moving; // the living points, during step()
 };
+
+using DyeEmitter = BasicDyeEmitter<Vec2>;
+using DyePoint = BasicDyePoint<Vec2>;
+using DyeStreak = BasicDyeStreak<Vec2>;
+using DyeSettings = BasicDyeSettings<Rect>;
+using DyeSystem = BasicDyeSystem<Vec2, Rect>;
 
 inline constexpr std::size_t k_dyeGrain = 128; // dye points per range of the parallel loop
 
-template <typename VelocityFn, typename ValidFn>
-void DyeSystem::step(double dt, std::span<const DyeEmitter> emitters, const VelocityFn& velocity,
-                     const ValidFn& isValid) {
-    const DyeSettings& s = m_settings;
+template <typename Vec, typename Bounds>
+template <typename VelocityFn, typename ValidFn, typename StepFn>
+void BasicDyeSystem<Vec, Bounds>::step(double dt, std::span<const Emitter> emitters, const VelocityFn& velocity,
+                                       const ValidFn& isValid, const StepFn& maxStep) {
+    const Settings& s = m_settings;
     // Advects p by `time`; false if it has to die.
-    const auto move = [&](DyePoint& p, double time) {
+    const auto move = [&](Point& p, double time) {
         bool resolved = true;
-        if (time > 0.0) advect(p.pos, time, velocity, s.maxStepLength, s.maxSubsteps, &resolved);
-        return resolved && std::isfinite(p.pos.x) && std::isfinite(p.pos.y) && s.bounds.contains(p.pos) &&
-               p.age <= s.maxAge && isValid(p.pos);
+        if (time > 0.0) advect(p.pos, time, velocity, maxStep(p.pos), s.maxSubsteps, &resolved);
+        return resolved && s.bounds.contains(p.pos) && p.age <= s.maxAge && isValid(p.pos); // no bounds contain a NaN
     };
 
     // Existing points, on every core: each moves on its own.
     m_moving.clear();
-    for (DyeStreak& streak : m_streaks) {
-        for (DyePoint& p : streak.points) {
+    for (Streak& streak : m_streaks) {
+        for (Point& p : streak.points) {
             if (p.alive) m_moving.push_back(&p);
         }
     }
     parallelFor(m_moving.size(), k_dyeGrain, [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
-            DyePoint& p = *m_moving[i];
+            Point& p = *m_moving[i];
             p.age += dt;
             p.alive = move(p, dt);
         }
@@ -139,7 +171,7 @@ void DyeSystem::step(double dt, std::span<const DyeEmitter> emitters, const Velo
         m_attached = emitters.size();
     }
     while (m_attached < emitters.size()) {
-        m_streaks.insert(m_streaks.begin() + static_cast<std::ptrdiff_t>(m_attached), DyeStreak{});
+        m_streaks.insert(m_streaks.begin() + static_cast<std::ptrdiff_t>(m_attached), Streak{});
         ++m_attached;
     }
     for (std::size_t i = 0; i < m_attached; ++i) m_streaks[i].colour = emitters[i].colour;
@@ -151,11 +183,11 @@ void DyeSystem::step(double dt, std::span<const DyeEmitter> emitters, const Velo
         m_sinceRelease -= releases * s.releaseInterval;
         const int released = std::min(releases, s.maxReleasesPerStep);
         for (std::size_t i = 0; i < m_attached; ++i) {
-            const Vec2 origin = emitters[i].position;
+            const Vec origin = emitters[i].position;
             if (!isValid(origin)) continue;
-            DyeStreak& streak = m_streaks[i];
+            Streak& streak = m_streaks[i];
             for (int k = released - 1; k >= 0; --k) { // oldest release first
-                DyePoint p;
+                Point p;
                 p.pos = origin;
                 p.age = m_sinceRelease + k * s.releaseInterval;
                 p.serial = streak.points.empty() ? 0 : streak.points.back().serial + 1;
@@ -166,10 +198,10 @@ void DyeSystem::step(double dt, std::span<const DyeEmitter> emitters, const Velo
     }
 
     // Drop dead points from the old end, and detached streaks with nothing left.
-    for (DyeStreak& streak : m_streaks) {
+    for (Streak& streak : m_streaks) {
         while (!streak.points.empty() && !streak.points.front().alive) streak.points.pop_front();
     }
-    std::erase_if(m_streaks, [](const DyeStreak& streak) { return !streak.attached && streak.points.empty(); });
+    std::erase_if(m_streaks, [](const Streak& streak) { return !streak.attached && streak.points.empty(); });
 }
 
 } // namespace pfl

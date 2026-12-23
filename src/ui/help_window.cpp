@@ -286,7 +286,7 @@ bool beginHelpWindow(const char* title, bool& open, bool& focus, ImVec2 size, Im
 
 // ------------------------------------------------------------------------------------------------
 
-HelpWindow::HelpWindow() {
+HelpWindow::HelpWindow(bool mode3d) : m_mode3d(mode3d) {
     if (const auto text = docs::findText("docs/user_guide.md")) parseGuide(*text);
 }
 
@@ -441,7 +441,7 @@ void HelpWindow::parseGuide(std::string_view markdown) {
 
 void HelpWindow::draw() {
     if (m_guideOpen) drawGuide();
-    if (m_conventionsOpen) drawConventions();
+    if (m_conventionsOpen) m_mode3d ? drawConventions3d() : drawConventions();
     if (m_shortcutsOpen) drawShortcuts();
     if (m_aboutOpen) drawAbout();
 }
@@ -597,6 +597,64 @@ void HelpWindow::drawBlock(const Block& block) {
 
 // ------------------------------------------------------------------------------------------------
 // Sign conventions
+
+void HelpWindow::drawConventions3d() {
+    if (!beginHelpWindow(k_conventionsTitle, m_conventionsOpen, m_focusConventions, ImVec2(820.0f, 640.0f), ImVec2(520.0f, 320.0f))) {
+        ImGui::End();
+        return;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, k_bodyText);
+    const auto section = [](const char* title, std::span<const std::pair<const char*, const char*>> rows) {
+        ImGui::PushStyleColor(ImGuiCol_Text, k_headingText);
+        drawTitle(title, 1.15f);
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        drawPairTable(title, rows);
+        blockGap();
+    };
+    static constexpr std::pair<const char*, const char*> k_coordinates[] = {
+        {"Axes", "x downstream, y to starboard (the right of somebody flying towards −x) and z up. Lengths, speeds and strengths are in "
+                 "any consistent units of your choice; the program carries no units of its own."},
+        {"Azimuth and elevation", "Of a stream, an axis or a wall's normal, in degrees: the azimuth turns counter-clockwise from +x, seen from above; the "
+                                  "elevation is the angle above the horizontal. The direction is (cos ε cos α, cos ε sin α, sin ε)."},
+        {"Velocity", "V = ∇φ, the sum of every element's velocity, with the wall images added. r is the distance from the element."},
+    };
+    static constexpr std::pair<const char*, const char*> k_elements[] = {
+        {"Uniform flow", "Speed V∞ ≥ 0 and its direction."},
+        {"Source / sink", "Strength Λ = volume flow rate. Λ > 0 is a source, Λ < 0 a sink. V_r = Λ/(4πr²), φ = −Λ/(4πr)."},
+        {"Doublet", "Strength μ and axis. **The axis points along the stream it stops**: with a uniform flow along the axis it makes a sphere of radius "
+                    "R = (μ/(2πV∞))^(1/3). V_r = −μ cos θ/(2πr³), V_θ = −μ sin θ/(4πr³), with θ from the axis."},
+        {"Straight vortex", "Circulation Γ about an endless line, **right-handed**: with the thumb along the axis the fingers curl the way the fluid goes. "
+                            "V_θ = Γ/(2πr)."},
+        {"Vortex ring", "Circulation Γ, radius R and axis. For Γ > 0 the fluid goes through the ring along the axis, at Γ/(2R) in its middle. Far away it is a "
+                        "doublet of strength −πR²Γ."},
+        {"Wing", "Placed by the quarter-chord point of its root. Incidence, twist: > 0 nose up. Sweep: > 0 back towards the tips. Dihedral: > 0 tips up. Bank: > 0 "
+                 "right tip down. Heading: as an azimuth. It is thin: a lattice of vortex rings on the camber surface, solved so that V·n = 0 on every panel, "
+                 "with a wake that leaves the trailing edge along the free stream."},
+        {"Body", "A solid ellipsoid or fuselage, placed by its centre: length from nose to tail, width and height. The nose of a fuselage is half an ellipsoid and its "
+                 "tail narrows as 1 − s² to a point. Incidence, bank and heading as a wing's. Its surface is "
+                 "covered with flat source panels, solved together with the wings so that V·n = 0 on every one."},
+        {"Wall", "A point on it and its normal, which points into the fluid. Images: a source keeps Λ, a doublet and a ring get the mirrored axis, a straight "
+                 "vortex the mirrored axis and −Γ, a wing or body its mirror image. A uniform flow keeps only its part along the wall."},
+    };
+    static constexpr std::pair<const char*, const char*> k_loads[] = {
+        {"Pressure coefficient", "Cp = 1 − |V|²/V∞² (Bernoulli), with V∞ the speed of the free stream. Without one there is no Cp and no lift coefficient."},
+        {"ΔCp of a wing", "Cp below − Cp above: > 0 where the wing is pushed up."},
+        {"C_L and C_Di", "Lift and induced drag over ½ρV∞²S, with S the area of the flat planform. Lift is at right angles to the stream and to the span, drag along "
+                         "the stream. The drag is only that of the trailing vortices: there is no friction in a potential flow."},
+        {"C_m", "Pitching moment about the quarter-chord point of the mean aerodynamic chord c̄, over ½ρV∞²Sc̄; > 0 nose up."},
+        {"C_Y", "Side force, along the span to the right."},
+        {"Loads on a body", "C_L, C_D and C_Y over ½ρV∞²S with S = π/4 · width · height, the frontal area; C_m about the centre, also over the length. A body alone in a "
+                            "stream feels no force (d'Alembert), but a long one at an angle is turned further from it: C_m = ⅔ sin 2α (k₂ − k₁) (Munk), with k₁ and "
+                            "k₂ its added masses along and across."},
+        {"Span efficiency", "e = C_L²/(π AR C_Di), with AR = b²/S: 1 for a flat wing with an elliptical lift distribution."},
+    };
+    section("Coordinates", k_coordinates);
+    section("Elements", k_elements);
+    section("Pressure and loads", k_loads);
+    ImGui::PopStyleColor();
+    ImGui::End();
+}
 
 void HelpWindow::drawConventions() {
     if (!beginHelpWindow(k_conventionsTitle, m_conventionsOpen, m_focusConventions, ImVec2(820.0f, 640.0f),
@@ -782,7 +840,36 @@ void HelpWindow::drawShortcuts() {
         {"Plot", k_plot},         {"Dye rakes", k_rakes}, {"Dialogs and sliders", k_dialogs},
         {"Development", k_debug},
     };
-    for (const Group& group : k_groups) {
+    static constexpr std::pair<const char*, const char*> k_windows3d[] = {
+        {"Ctrl+Shift+F", "Performance stats (frame rate, GPU load) in the menu bar"},
+        {"F5", "Physics checks"},
+        {"F1", "The user guide; Esc closes a help window"},
+    };
+    static constexpr std::pair<const char*, const char*> k_view3d[] = {
+        {"Drag", "Turn the view (on empty space)"},
+        {"Right-drag, middle-drag, Shift + drag", "Move the view"},
+        {"Scroll", "Zoom"},
+        {"Hover", "Element parameters and stagnation points; on the slice, the velocity and Cp in the status bar"},
+        {"Click a marker", "Select the element, and show it in the Elements panel"},
+        {"Drag a marker", "Move the element across the view; the flow follows live"},
+        {"Drag a red, green or blue arrow", "Move the selected element along x, y or z only"},
+        {"Drag the ring at an axis's tip", "Turn the axis of the selected element"},
+        {"Drag the white arrows of the slice", "Move the slice"},
+        {"Delete", "Remove the selected element, or the rake under the mouse"},
+    };
+    static constexpr std::pair<const char*, const char*> k_rakes3d[] = {
+        {"Drag a rake", "Move it; drag an end to turn or stretch it"},
+        {"Delete", "Remove the rake under the mouse"},
+    };
+    static constexpr std::pair<const char*, const char*> k_panel3d[] = {
+        {"Drag a number", "Change it; the flow follows. Double-click it to type"},
+        {"Esc", "Cancel a dialog"},
+    };
+    static constexpr Group k_groups3d[] = {
+        {"Files", k_files},        {"Edit", k_edit},        {"Windows", k_windows3d}, {"3D view", k_view3d},
+        {"Dye rakes", k_rakes3d}, {"Elements panel", k_panel3d}, {"Development", k_debug},
+    };
+    for (const Group& group : m_mode3d ? std::span<const Group>(k_groups3d) : std::span<const Group>(k_groups)) {
         ImGui::PushStyleColor(ImGuiCol_Text, k_headingText);
         drawTitle(group.title, 1.15f);
         ImGui::PopStyleColor();
@@ -812,10 +899,10 @@ void HelpWindow::drawAbout() {
     ImGui::TextUnformatted(version.c_str());
     blockGap();
     ImGui::TextWrapped(
-        "An interactive two-dimensional potential-flow simulator: elementary flows (uniform flow, source "
+        "An interactive potential-flow simulator in two and three dimensions: elementary flows (uniform flow, source "
         "and sink, vortex, doublet, sector flow) and symmetry walls superposed, with evenly spaced "
         "streamlines, equipotential lines, pressure contours, surface pressure and forces, tracer particles "
-        "and dye, parameter sweeps, recordings and built-in physics checks.");
+        "and dye, parameter sweeps, recordings and built-in physics checks. In 3D also vortex rings, solid bodies and thin wings.");
     blockGap();
     ImGui::TextWrapped("Senior mechanical-engineering semester project, Fall 2026. Written in C++20 by Deniz Işık.");
     blockGap();

@@ -17,6 +17,10 @@ uniform float u_fade;      // how much of the background the farthest point take
 out vec4 o_color;
 
 void main() {
+    if (dot(v_normal, v_normal) < 0.25) { // a slice: exactly the colours of its scale
+        o_color = v_color;
+        return;
+    }
     vec3 toEye = normalize(u_eye.xyz - v_pos * u_eye.w);
     vec3 n = normalize(v_normal);
     if (dot(n, toEye) < 0.0) n = -n; // both sides of a surface are lit

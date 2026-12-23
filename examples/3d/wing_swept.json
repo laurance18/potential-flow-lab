@@ -1,0 +1,9 @@
+{
+  "format": "pfl-scene-3d",
+  "version": 1,
+  "elements": [
+    {"type": "uniform", "speed": 1, "azimuth_deg": 0, "elevation_deg": 0},
+    {"type": "wing", "x": -0.8, "y": 0, "z": 0, "span": 6, "root_chord": 1.4, "tip_chord": 0.5, "sweep_deg": 28, "dihedral_deg": 5, "twist_deg": -3, "naca_camber": 2, "naca_position": 4, "incidence_deg": 4, "chord_panels": 8, "span_panels": 30}
+  ],
+  "view": {"x_min": -3, "x_max": 5, "y_min": -3.5, "y_max": 3.5, "z_min": -2, "z_max": 2, "camera": {"x": 1, "y": 0, "z": 0, "azimuth_deg": -42, "elevation_deg": 24, "distance": 13}, "streamline_seeds": "horizontal", "streamline_density": 9, "sheet_offset": -0.1}
+}

@@ -22,10 +22,11 @@ void ParticleSystem::step(const FlowField& field, double dt, const ParticleSetti
     parallelFor(m_particles.size(), k_grain, [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             Particle& p = m_particles[i];
-            p.speed = advect(p.position, dt, [&field](Vec3 q) { return field.velocity(q); }, settings.maxStepLength, k_maxSubsteps);
+            p.speed = advect(p.position, dt, [&field](Vec3 q) { return field.guidedVelocity(q); }, settings.maxStepLength, k_maxSubsteps);
             p.age += dt;
             // A NaN position is in no box.
-            m_expired[i] = !settings.box.contains(p.position) || p.age > settings.maxAge || !allowed(p.position, field, settings);
+            m_expired[i] = !settings.box.contains(p.position) || p.age > settings.maxAge || !field.follows(p.position) ||
+                           field.singularDistance(p.position) < settings.guard;
         }
     });
     // In order on this thread: there is only one random number generator.
@@ -57,7 +58,7 @@ void ParticleSystem::respawn(Particle& particle, const FlowField& field, const P
         if (allowed(particle.position, field, settings)) break;
     }
     particle.age = 0.0;
-    particle.speed = length(field.velocity(particle.position));
+    particle.speed = length(field.quickVelocity(particle.position));
 }
 
 void ParticleSystem::enter(Particle& particle, const FlowField& field, const ParticleSettings& settings) {
@@ -79,7 +80,7 @@ void ParticleSystem::enter(Particle& particle, const FlowField& field, const Par
         const auto along = [&](double low, double top, double f) { return f == 1.0 ? top : low + f * (top - low); };
         const Vec3 p{along(box.min.x, box.max.x, t[0]), along(box.min.y, box.max.y, t[1]), along(box.min.z, box.max.z, t[2])};
         if (!allowed(p, field, settings)) continue;
-        const Vec3 v = field.velocity(p);
+        const Vec3 v = field.quickVelocity(p);
         const double outward = axis == 0 ? v.x : axis == 1 ? v.y : v.z;
         const double inflow = high ? -outward : outward;
         if (!(inflow > 0.0)) continue;

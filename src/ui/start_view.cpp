@@ -184,7 +184,7 @@ StartActions StartView::draw(double time) {
         actions.start2d = true;
     }
     ImGui::SetCursorPos(ImVec2(left + cardWidth + gap, top + headerHeight));
-    if (drawCard("##3d", "3D flow", "Spheres, Rankine bodies and walls in space, with a camera to look at them from any side.",
+    if (drawCard("##3d", "3D flow", "Wings, spheres, Rankine bodies and walls in space, with a camera to look at them from any side.",
                  "press 3", card, m_solid, true, time)) {
         actions.start3d = true;
     }

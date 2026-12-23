@@ -20,6 +20,23 @@ flow3d::Scene sampleScene() {
     flow3d::Scene scene;
     scene.elements = {flow3d::UniformFlow{1.7, {0.4, -0.2}}, flow3d::PointSource{-3.5, {0.1, 0.2, 0.3}},
                       flow3d::PointDoublet{2.25, {-1.0, 0.5, 0.0}, {1.0, 0.7}}, flow3d::SymmetryPlane{{0.0, 0.0, -1.0}, {}}};
+    flow3d::Wing wing{.position = {0.5, 0.25, 1.0}, .planform = flow3d::Planform::Elliptical, .span = 3.5, .rootChord = 0.9, .tipChord = 0.4};
+    wing.sweep = 0.3;
+    wing.dihedral = 0.1;
+    wing.incidence = 0.05;
+    wing.twist = -0.04;
+    wing.bank = 0.2;
+    wing.heading = -0.3;
+    wing.nacaCamber = 2;
+    wing.nacaPosition = 5;
+    wing.chordPanels = 7;
+    wing.spanPanels = 18;
+    scene.elements.push_back(wing);
+    scene.elements.push_back(flow3d::VortexLine{.circulation = -1.25, .position = {0.0, 1.0, 2.0}, .axis = {0.5, 0.25}});
+    scene.elements.push_back(flow3d::VortexRing{.circulation = 3.5, .position = {1.0, 0.0, 0.5}, .axis = {-0.5, 0.75}, .radius = 0.625});
+    scene.rakes = {{.start = {-1.0, 0.5, 0.25}, .end = {-1.0, 0.5, 1.25}, .emitters = 5}, {}};
+    scene.view.showWakes = false;
+    scene.view.slice = {.show = true, .axis = flow3d::SliceAxis::Z, .position = 0.375, .quantity = flow3d::SliceQuantity::Disturbance};
     scene.view.box = {{-1.0, -2.0, -3.0}, {4.0, 5.0, 6.0}};
     scene.view.camera = {.target = {0.1, 0.2, 0.3}, .azimuth = 0.5, .elevation = -0.25, .distance = 7.5, .orthographic = true};
     scene.view.seeds = flow3d::SeedPattern::VerticalSheet;
@@ -52,7 +69,16 @@ TEST_CASE("3D scene: saving and loading gives the same scene") {
     const Scene3DLoadResult loaded = scene3dFromJson(scene3dToJson(scene));
     REQUIRE_MESSAGE(loaded.scene.has_value(), loaded.error);
     const flow3d::Scene& s = *loaded.scene;
-    REQUIRE(s.elements.size() == 4);
+    REQUIRE(s.elements.size() == 7);
+    const auto& line = std::get<flow3d::VortexLine>(s.elements[5]);
+    CHECK(line.circulation == -1.25);
+    CHECK(line.position == flow3d::Vec3{0.0, 1.0, 2.0});
+    CHECK(line.axis.azimuth == Approx(0.5));
+    const auto& ring = std::get<flow3d::VortexRing>(s.elements[6]);
+    CHECK(ring.circulation == 3.5);
+    CHECK(ring.radius == 0.625);
+    CHECK(ring.position == flow3d::Vec3{1.0, 0.0, 0.5});
+    CHECK(ring.axis.elevation == Approx(0.75));
     const auto& uniform = std::get<flow3d::UniformFlow>(s.elements[0]);
     CHECK(uniform.speed == 1.7);
     CHECK(uniform.direction.azimuth == Approx(0.4));
@@ -62,6 +88,27 @@ TEST_CASE("3D scene: saving and loading gives the same scene") {
     CHECK(doublet.position == flow3d::Vec3{-1.0, 0.5, 0.0});
     CHECK(doublet.axis.elevation == Approx(0.7));
     CHECK(std::get<flow3d::SymmetryPlane>(s.elements[3]).normal == flow3d::Direction{});
+    const auto& wing = std::get<flow3d::Wing>(s.elements[4]);
+    const auto& saved = std::get<flow3d::Wing>(scene.elements[4]);
+    CHECK(wing.position == saved.position);
+    CHECK(wing.planform == saved.planform);
+    CHECK(wing.span == saved.span);
+    CHECK(wing.rootChord == saved.rootChord);
+    CHECK(wing.tipChord == saved.tipChord);
+    CHECK(wing.sweep == Approx(saved.sweep));
+    CHECK(wing.dihedral == Approx(saved.dihedral));
+    CHECK(wing.incidence == Approx(saved.incidence));
+    CHECK(wing.twist == Approx(saved.twist));
+    CHECK(wing.bank == Approx(saved.bank));
+    CHECK(wing.heading == Approx(saved.heading));
+    CHECK(wing.nacaCamber == saved.nacaCamber);
+    CHECK(wing.nacaPosition == saved.nacaPosition);
+    CHECK(wing.chordPanels == saved.chordPanels);
+    CHECK(wing.spanPanels == saved.spanPanels);
+    CHECK(s.view.showWings);
+    CHECK_FALSE(s.view.showWakes);
+    CHECK(s.view.slice == scene.view.slice);
+    CHECK(s.rakes == scene.rakes);
     CHECK(s.view.box == scene.view.box);
     CHECK(s.view.camera.target == scene.view.camera.target);
     CHECK(s.view.camera.azimuth == Approx(0.5));
@@ -91,12 +138,29 @@ TEST_CASE("3D scene: files that are wrong are refused with a reason") {
     CHECK(error(withElement(R"({"type": "source", "strength": 1, "x": 0, "y": 0})")).find("element #1") != std::string::npos);
     CHECK(error(withElement(R"({"type": "uniform", "speed": -1, "azimuth_deg": 0, "elevation_deg": 0})")).find("negative") !=
           std::string::npos);
+    const std::string wing = R"({"type": "wing", "x": 0, "y": 0, "z": 0, "root_chord": 1, )";
+    CHECK(error(withElement(wing + R"("sweep_deg": 10})")).find("element #1") != std::string::npos); // no span
+    CHECK(error(withElement(wing + R"("span": -2})")).find("span") != std::string::npos);
+    CHECK(error(withElement(wing + R"("span": 2, "planform": "round"})")).find("round") != std::string::npos);
+    CHECK(error(withElement(wing + R"("span": 2, "span_panels": 5000})")).find("anels") != std::string::npos);
+    const std::string body = R"({"type": "body", "x": 0, "y": 0, "z": 0, "length": 2, "width": 1, )";
+    CHECK(error(withElement(body + R"("shape": "ellipsoid"})")).find("element #1") != std::string::npos); // no height
+    CHECK(error(withElement(body + R"("height": 1, "shape": "cube"})")).find("cube") != std::string::npos);
+    CHECK(error(withElement(body + R"("height": 0})")).find("height") != std::string::npos);
+    CHECK(error(withElement(body + R"("height": 1, "round_panels": 13})")).find("multiple of 4") != std::string::npos);
+    CHECK(scene3dFromJson(withElement(body + R"("height": 1})")).scene.has_value()); // the rest has defaults
+    CHECK(error(withElement(body + R"("height": 1, "shape": "fuselage", "nose_share": 0.8})")).find("nose") != std::string::npos);
     const std::string head = R"({"format": "pfl-scene-3d", "version": 1, "elements": [], "view": )";
     CHECK(error(head + R"({"x_min": 5}})").find("view") != std::string::npos);
     CHECK(error(head + R"({"streamline_density": 0}})").find("density") != std::string::npos);
     CHECK(error(head + R"({"streamline_density": 100000}})").find("density") != std::string::npos);
     CHECK(error(head + R"({"camera": {"distance": 0}}})").find("camera") != std::string::npos);
     CHECK(error(head + R"({"streamline_seeds": "spiral"}})").find("spiral") != std::string::npos);
+    const std::string rakes = R"({"format": "pfl-scene-3d", "version": 1, "elements": [], "dye_rakes": )";
+    CHECK(error(rakes + R"([{"x1": 0, "y1": 0, "z1": 0, "x2": 1, "y2": 0, "z2": 0, "emitters": 99}]})").find("dye rake #1") != std::string::npos);
+    CHECK(error(rakes + R"([{"x1": 0}]})").find("dye rake #1") != std::string::npos);
+    CHECK(error(head + R"({"slice": {"axis": "w"}}})").find("axis \"w\"") != std::string::npos);
+    CHECK(error(head + R"({"slice": {"quantity": "heat"}}})").find("heat") != std::string::npos);
 }
 
 TEST_CASE("2D and 3D scene files are told apart, and neither mode reads the other's") {

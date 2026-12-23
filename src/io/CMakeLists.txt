@@ -28,12 +28,29 @@ pfl_embed_resources(pfl_examples
         examples/3d/rankine_ovoid.json
         examples/3d/sphere_over_ground.json
         examples/3d/two_spheres.json
-        examples/3d/source_and_sink.json)
+        examples/3d/source_and_sink.json
+        examples/3d/vortex_ring.json
+        examples/3d/vortex_ring_ground.json
+        examples/3d/swirling_flow.json
+        examples/3d/wing_rectangular.json
+        examples/3d/wing_tip_dye.json
+        examples/3d/wing_swept.json
+        examples/3d/wing_delta.json
+        examples/3d/wing_elliptical.json
+        examples/3d/wing_and_tail.json
+        examples/3d/wing_ground_effect.json
+        examples/3d/wing_formation.json
+        examples/3d/body_ellipsoid.json
+        examples/3d/body_fuselage.json
+        examples/3d/body_dome.json
+        examples/3d/body_and_wing.json)
 
 add_library(pfl_io STATIC
     scene_io.hpp scene_io.cpp
     examples.hpp examples.cpp
     scene3d_io.hpp scene3d_io.cpp
+    data_export3d.hpp data_export3d.cpp
+    verification_checks3d.hpp verification_checks3d.cpp
     airfoil_io.hpp airfoil_io.cpp
     data_export.hpp data_export.cpp
     verification_checks.hpp verification_checks.cpp

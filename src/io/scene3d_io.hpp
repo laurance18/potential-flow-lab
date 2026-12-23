@@ -6,8 +6,11 @@
 //                   {"type": "source", "strength": 12.6, "x": 0, "y": 0, "z": 0},
 //                   {"type": "doublet", "strength": 6.28, "x": 0, "y": 0, "z": 0,
 //                    "azimuth_deg": 0, "elevation_deg": 0},
-//                   {"type": "wall", "x": 0, "y": 0, "z": -1.5, "azimuth_deg": 0, "elevation_deg": 90}],
+//                   {"type": "wall", "x": 0, "y": 0, "z": -1.5, "azimuth_deg": 0, "elevation_deg": 90},
+//                   {"type": "wing", "x": 0, "y": 0, "z": 0, "span": 4, "root_chord": 1, "tip_chord": 0.6,
+//                    "sweep_deg": 20, "incidence_deg": 5, ...}],
 //      "view": {"x_min": -4, "x_max": 4, ...}}
+// What a wing leaves out has the default of core3d/elements.hpp, and its tip chord that of its root.
 // A wall's angles are those of its normal, which points into the fluid.
 #pragma once
 

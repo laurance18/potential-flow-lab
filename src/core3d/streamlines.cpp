@@ -15,10 +15,15 @@ namespace pfl::flow3d {
 namespace {
 
 constexpr double k_step = 1.0 / 400.0;        // largest step, relative to the box's diagonal
+constexpr double k_longStep = 1.0 / 100.0;    // ... far from a wing or a solid body
 constexpr double k_nearStep = 0.06;           // ... and relative to the distance to a singular point
 constexpr double k_singularGuard = 1.0 / 400.0; // lines end this close to a singular point (box diagonals)
+constexpr double k_closedLoop = 1e-3;         // a line this close to its start, in steps, is a loop
 constexpr double k_stoppedSpeed = 1e-7;       // relative to the reference speed
 constexpr double k_maxLength = 8.0;           // box diagonals
+
+constexpr int k_tipLines = 6;                 // round each wing tip ...
+constexpr double k_tipCircle = 0.03;          // ... this far from it, relative to the span
 
 // Body surfaces.
 constexpr std::size_t k_bodyLines = 72;
@@ -26,6 +31,8 @@ constexpr std::size_t k_bodyRings = 72;
 constexpr int k_spreadPasses = 4;            // at most, to even out the lines of a lopsided body
 constexpr double k_unevenGap = 1.8;          // widest gap between lines, in average gaps, that is left alone
 constexpr double k_noseOffset = 1e-3; // the lines start this far from the front point (box diagonals)
+constexpr double k_rearReach = 1.0;   // see traceSurface()
+constexpr double k_otherRearReach = 0.4;
 constexpr double k_bodyMargin = 0.1;  // an open body is followed this far beyond the box
 
 struct TraceLimits {
@@ -37,7 +44,7 @@ struct TraceLimits {
 // One RK4 step of length `h` along (h > 0) or against (h < 0) the flow. nullopt where it stops.
 std::optional<Vec3> advance(const FlowField& field, Vec3 p, double h, double stopped) {
     const auto direction = [&](Vec3 q) -> std::optional<Vec3> {
-        const Vec3 v = field.velocity(q);
+        const Vec3 v = field.guidedVelocity(q);
         const double speed = length(v);
         if (!(speed > stopped) || !std::isfinite(speed)) return std::nullopt;
         return v / speed;
@@ -56,13 +63,17 @@ std::optional<Vec3> advance(const FlowField& field, Vec3 p, double h, double sto
 }
 
 double stepLength(const FlowField& field, Vec3 p, double diagonal) {
-    return std::min(k_step * diagonal, k_nearStep * field.singularDistance(p));
+    const double near = k_nearStep * field.singularDistance(p);
+    // Every step past a wing or body costs all its panels, so they grow with the distance to it.
+    if (!field.wings.empty() || !field.bodies.empty()) return std::min({k_longStep * diagonal, field.surfaceStep(p), near});
+    return std::min(k_step * diagonal, near);
 }
 
 // The points after `start` along (sign = 1) or against (sign = -1) the flow, until the line leaves the
-// box or the fluid, reaches a singular point or stops.
-std::vector<Vec3> trace(const FlowField& field, Vec3 start, double sign, const TraceLimits& limits) {
+// box or the fluid, reaches a singular point or stops, or comes back to `start`, which sets `closed`.
+std::vector<Vec3> trace(const FlowField& field, Vec3 start, double sign, const TraceLimits& limits, bool& closed) {
     std::vector<Vec3> points;
+    closed = false;
     const double guard = k_singularGuard * limits.diagonal;
     const double wallTolerance = 1e-6 * limits.diagonal;
     double travelled = 0.0;
@@ -70,7 +81,16 @@ std::vector<Vec3> trace(const FlowField& field, Vec3 start, double sign, const T
     while (travelled < k_maxLength * limits.diagonal) {
         const double h = stepLength(field, p, limits.diagonal);
         const std::optional<Vec3> next = advance(field, p, sign * h, k_stoppedSpeed * limits.referenceSpeed);
-        if (!next || !isFinite(*next) || !field.inDomain(*next, wallTolerance)) break;
+        if (!next || !isFinite(*next) || !field.follows(*next, wallTolerance)) break;
+        // A line round a vortex can be a closed loop. A step that passes the start is retaken so as to end beside it.
+        if (const double ahead = dot(start - p, *next - p) / h; travelled > 2.0 * h && ahead > 0.0 && ahead <= h && length(start - p) < 1.5 * h) {
+            const std::optional<Vec3> beside = advance(field, p, sign * ahead, 0.0);
+            if (beside && length(*beside - start) < k_closedLoop * h) {
+                points.push_back(start);
+                closed = true;
+                break;
+            }
+        }
         if (!limits.box.contains(*next)) {
             // End on the box's side.
             double t0 = 0.0;
@@ -88,12 +108,18 @@ std::vector<Vec3> trace(const FlowField& field, Vec3 start, double sign, const T
 
 Streamline through(const FlowField& field, Vec3 seed, const TraceLimits& limits) {
     Streamline line;
-    line.points = trace(field, seed, -1.0, limits);
-    std::ranges::reverse(line.points);
+    if (field.singularDistance(seed) < k_singularGuard * limits.diagonal) return line;
+    bool closed = false;
+    const std::vector<Vec3> onwards = trace(field, seed, 1.0, limits, closed);
+    if (!closed) {
+        bool loop = false;
+        line.points = trace(field, seed, -1.0, limits, loop);
+        std::ranges::reverse(line.points);
+    }
     line.points.push_back(seed);
-    std::ranges::move(trace(field, seed, 1.0, limits), std::back_inserter(line.points));
+    std::ranges::copy(onwards, std::back_inserter(line.points));
     line.speeds.reserve(line.points.size());
-    for (const Vec3 p : line.points) line.speeds.push_back(length(field.velocity(p)));
+    for (const Vec3 p : line.points) line.speeds.push_back(length(field.guidedVelocity(p)));
     return line;
 }
 
@@ -133,8 +159,51 @@ std::vector<Vec3> streamSeeds(const FlowField& field, const StreamlineSettings& 
     return seeds;
 }
 
+// Seeds on a small circle round both ends of every wing's trailing edge.
+std::vector<Vec3> tipSeeds(const FlowField& field, const Box3& box) {
+    std::vector<Vec3> seeds;
+    for (std::size_t w = 0; w < field.wings.size(); ++w) {
+        const VortexLattice& l = field.wings[w];
+        if (l.wing != w) continue; // an image
+        const Vec3 left = l.nodes[l.node(l.rows, 0)];
+        const Vec3 right = l.nodes[l.node(l.rows, l.columns)];
+        const double radius = k_tipCircle * length(right - left);
+        for (const Vec3 tip : {left, right}) {
+            for (int i = 0; i < k_tipLines; ++i) {
+                const double angle = 2.0 * std::numbers::pi * (i + 0.5) / k_tipLines;
+                const Vec3 p = tip + (l.frameU * std::cos(angle) + l.frameV * std::sin(angle)) * radius;
+                if (box.contains(p) && field.inDomain(p)) seeds.push_back(p);
+            }
+        }
+    }
+    return seeds;
+}
+
+// Seeds on the axis of every vortex ring and at growing distances from it inside the ring. They follow the fluid
+// that goes round and round the ring, which no line from outside reaches.
+std::vector<Vec3> ringSeeds(const FlowField& field, const StreamlineSettings& settings) {
+    std::vector<Vec3> seeds;
+    const auto add = [&](Vec3 p) {
+        if (settings.box.contains(p) && field.inDomain(p)) seeds.push_back(p);
+    };
+    const int around = std::max(6, settings.density);
+    for (const VortexRing& vortex : field.rings) {
+        if (vortex.circulation == 0.0) continue;
+        const auto [u, v] = frameAround(vortex.axis.unit());
+        add(vortex.position);
+        for (const double share : {0.35, 0.6, 0.8}) {
+            for (int i = 0; i < around; ++i) {
+                const double angle = 2.0 * std::numbers::pi * i / around;
+                add(vortex.position + (u * std::cos(angle) + v * std::sin(angle)) * (share * vortex.radius));
+            }
+        }
+    }
+    return seeds;
+}
+
 // Seeds spread evenly over a small sphere round every source and sink, and on rings round the
-// doublets, whose loops all cross the plane through the centre at right angles to the axis.
+// doublets, whose loops all cross the plane through the centre at right angles to the axis. Round a vortex line
+// they are on a spiral along it.
 std::vector<Vec3> singularSeeds(const FlowField& field, const StreamlineSettings& settings) {
     std::vector<Vec3> seeds;
     const double diagonal = settings.box.diagonal();
@@ -162,10 +231,41 @@ std::vector<Vec3> singularSeeds(const FlowField& field, const StreamlineSettings
             }
         }
     }
+    for (const VortexLine& vortex : field.lines) {
+        if (vortex.circulation == 0.0) continue;
+        double t0 = -std::numeric_limits<double>::infinity();
+        double t1 = std::numeric_limits<double>::infinity();
+        if (!clipLine(vortex.position, vortex.axis.unit(), settings.box, t0, t1)) continue;
+        const auto [u, v] = frameAround(vortex.axis.unit());
+        for (int i = 0; i < count; ++i) {
+            const Vec3 on = vortex.position + vortex.axis.unit() * (t0 + (t1 - t0) * (i + 0.5) / count);
+            const double distance = (0.03 + 0.15 * (i % 5) / 4.0) * diagonal;
+            add(on + (u * std::cos(golden * i) + v * std::sin(golden * i)) * distance);
+        }
+    }
+    std::ranges::move(ringSeeds(field, settings), std::back_inserter(seeds));
     return seeds;
 }
 
-// A line on the surface, with the potential at each point (it only grows along a streamline).
+// The centre of the source, doublet or vortex ring nearest to p, or the point given for the vortex line.
+std::optional<Vec3> nearestSingularity(const FlowField& field, Vec3 p) {
+    std::optional<Vec3> nearest;
+    double distance = std::numeric_limits<double>::infinity();
+    const auto consider = [&](const auto& e) {
+        const double d = singularDistance(e, p);
+        if (d >= distance) return;
+        distance = d;
+        nearest = e.position;
+    };
+    std::ranges::for_each(field.sources, consider);
+    std::ranges::for_each(field.doublets, consider);
+    std::ranges::for_each(field.lines, consider);
+    std::ranges::for_each(field.rings, consider);
+    return nearest;
+}
+
+// A line on the surface, with the potential at each point (it only grows along a streamline). With wings or
+// vortices it is added up along the line, so that it does not jump.
 struct SurfaceLine {
     std::vector<Vec3> points;
     std::vector<double> potentials;
@@ -177,24 +277,47 @@ SurfaceLine traceSurface(const FlowField& field, Vec3 front, Vec3 start, std::sp
                          const TraceLimits& limits) {
     SurfaceLine line;
     const double capture = 1.5 * k_step * limits.diagonal;
+    double lastSpeed = 0.0;
+    std::vector<double> nearest(points.size(), std::numeric_limits<double>::infinity()); // the line came to each point
+    std::vector<double> reach; // how near counts as passing it: a share of the body's thickness there
+    const std::optional<Vec3> head = nearestSingularity(field, front);
+    for (const StagnationPoint& s : points) {
+        const bool sameBody = head && head == nearestSingularity(field, s.position); // one doublet makes both ends
+        reach.push_back((sameBody ? k_rearReach : k_otherRearReach) * field.singularDistance(s.position));
+    }
     const auto add = [&](Vec3 p) {
         line.lengths.push_back(line.points.empty() ? 0.0 : line.lengths.back() + length(p - line.points.back()));
+        if (field.potentialIsSingleValued()) {
+            const double potential = field.quickPotential(p);
+            line.potentials.push_back(line.points.empty() ? potential : std::max(potential, line.potentials.back()));
+        } else {
+            const double speed = length(field.quickVelocity(p));
+            line.potentials.push_back(line.points.empty() ? 0.0 : line.potentials.back() + 0.5 * (speed + lastSpeed) * length(p - line.points.back()));
+            lastSpeed = speed;
+        }
         line.points.push_back(p);
-        line.potentials.push_back(field.potential(p));
     };
     add(start);
     while (line.lengths.back() < k_maxLength * limits.diagonal) {
         const Vec3 p = line.points.back();
         // Ends in a rear stagnation point: the surface streamlines all run into it.
-        for (const StagnationPoint& s : points) {
-            const bool collects = s.gradient.values[1] < 0.0; // two negative: the flow closes in on it
-            if (collects && length(s.position - front) > capture && length(s.position - p) < capture) line.rear = s.position;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const Vec3 s = points[i].position;
+            const bool collects = points[i].gradient.values[1] < 0.0; // two negative: the flow closes in on it
+            if (!collects || length(s - front) <= capture) continue;
+            const double distance = length(s - p);
+            // A stream that is not quite along a doublet's axis (beside a wing, say) opens the body at its rear:
+            // the lines pass the point and turn into the body or away from it. They end where they are nearest
+            // to it. (By how much they miss it grows with the cube root of the angle, so it is soon a lot.)
+            const bool passed = distance > nearest[i] && nearest[i] < reach[i];
+            if (distance < capture || passed) line.rear = s;
+            nearest[i] = std::min(nearest[i], distance);
         }
         if (line.rear) {
             add(*line.rear);
             break;
         }
-        const double h = std::min(stepLength(field, p, limits.diagonal), 0.2 * length(p - front));
+        const double h = std::min({stepLength(field, p, limits.diagonal), k_step * limits.diagonal, 0.2 * length(p - front)});
         const std::optional<Vec3> next = advance(field, p, h, 0.0);
         if (!next || !isFinite(*next)) break;
         add(*next);
@@ -228,7 +351,11 @@ double potentialAtLength(const SurfaceLine& line, double s) {
 std::vector<Streamline> computeStreamlines(const FlowField& field, const StreamlineSettings& settings, double referenceSpeed) {
     if (field.empty() || !(referenceSpeed > 0.0)) return {};
     const bool stream = length(field.freeStream) > 0.0;
-    const std::vector<Vec3> seeds = stream ? streamSeeds(field, settings) : singularSeeds(field, settings);
+    std::vector<Vec3> seeds = stream ? streamSeeds(field, settings) : singularSeeds(field, settings);
+    if (stream) {
+        std::ranges::move(tipSeeds(field, settings.box), std::back_inserter(seeds));
+        std::ranges::move(ringSeeds(field, settings), std::back_inserter(seeds));
+    }
     const TraceLimits limits{settings.box, settings.box.diagonal(), referenceSpeed};
     std::vector<Streamline> lines(seeds.size());
     parallelFor(seeds.size(), 1, [&](std::size_t begin, std::size_t end) {
@@ -304,7 +431,7 @@ std::vector<BodySurface> findBodies(const FlowField& field, std::span<const Stag
 
     std::vector<BodySurface> bodies;
     for (const StagnationPoint& nose : points) {
-        if (!(nose.gradient.values[0] < 0.0 && nose.gradient.values[1] > 0.0)) continue;
+        if (nose.body || !(nose.gradient.values[0] < 0.0 && nose.gradient.values[1] > 0.0)) continue;
         // The flow runs into the point from both sides, the stream outside and the body's own flow inside.
         const Vec3 inwards = nose.gradient.vectors[0];
         const Vec3 upstream = dot(inwards, field.freeStream) > 0.0 ? -inwards : inwards;
@@ -350,7 +477,7 @@ std::vector<BodySurface> findBodies(const FlowField& field, std::span<const Stag
             for (const SurfaceLine& line : lines) body.points.push_back(atPotential(line, std::min(phi, last)));
         }
         for (const Vec3 p : body.points) {
-            body.speeds.push_back(length(field.velocity(p)));
+            body.speeds.push_back(length(field.quickVelocity(p)));
             body.maxSpeed = std::max(body.maxSpeed, body.speeds.back());
         }
         Vec3 sum;

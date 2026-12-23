@@ -1,6 +1,6 @@
-// verification_window.hpp: Verify → Physics checks.
+// verification_window.hpp: Verify → Physics checks, in both modes.
 //
-// Runs every check of core/verification.hpp in turn, on a worker thread so that the window stays
+// Runs every check it is given (io/verification_checks.hpp, io/verification_checks3d.hpp) in turn, on a worker thread so that the window stays
 // responsive, and shows each one as it finishes: a tick or a cross, and a bar for the error on a
 // log scale (about the number of digits that agree with theory) with the tolerance marked. A
 // check opens up to say what theory predicts and how the program was tested, to set the
@@ -9,9 +9,8 @@
 // computed by the program's own solver, that gains circulation once every check has passed.
 #pragma once
 
-#include "core/scene.hpp"
 #include "core/vec2.hpp"
-#include "core/verification.hpp"
+#include "core/verification_result.hpp"
 
 #include <imgui.h>
 
@@ -20,20 +19,21 @@
 #include <cstdint>
 #include <future>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace pfl {
 
-// A check's flow, to load into the plot.
-struct VerificationShow {
-    Scene scene;
-    std::string title;
-};
-
 class VerificationWindow {
 public:
-    VerificationWindow();
+    // `Check` is the VerificationCheck of either mode. `showLabel` is the button that loads a check's flow.
+    template <typename Check>
+    VerificationWindow(std::span<const Check> checks, const char* showLabel) : m_showLabel(showLabel) {
+        for (const Check& c : checks) m_checks.push_back({c.group, c.title, c.theory, c.method, c.run});
+        m_entries.resize(m_checks.size());
+        m_current = m_entries.size();
+    }
     ~VerificationWindow();
     VerificationWindow(const VerificationWindow&) = delete;
     VerificationWindow& operator=(const VerificationWindow&) = delete;
@@ -41,10 +41,18 @@ public:
     // Shows the window, and runs the checks unless a complete run is already on show.
     void open();
 
-    // Draws the window while it is open. Returns the flow of a check whose "Show in plot" was pressed.
-    std::optional<VerificationShow> draw();
+    // Draws the window while it is open. Returns the index of a check whose flow is to be shown.
+    std::optional<std::size_t> draw();
 
 private:
+    // A check without its scene, which the window does not need.
+    struct Check {
+        const char* group;
+        const char* title;
+        const char* theory;
+        const char* method;
+        VerificationResult (*run)();
+    };
     struct Entry {
         std::optional<VerificationResult> result;
         double finishedAt = 0.0; // ImGui::GetTime() when the result came in
@@ -71,11 +79,13 @@ private:
     void drawTracers(ImDrawList* dl, ImVec2 centre, float unit, double halfWidth, ImU32 colour) const;
     void drawBadge(ImDrawList* dl, ImVec2 centre, float radius, double now) const;
     void drawSummary(double now);
-    std::optional<VerificationShow> drawChecks(double now);
-    std::optional<VerificationShow> drawDetails(std::size_t index);
+    std::optional<std::size_t> drawChecks(double now);
+    bool drawDetails(std::size_t index); // true if the flow is to be shown
     std::string report() const;
     double random();
 
+    const char* m_showLabel;
+    std::vector<Check> m_checks;
     bool m_open = false;
     std::vector<Entry> m_entries;
     std::future<VerificationResult> m_pending;

@@ -2,7 +2,6 @@
 #include "ui/verification_window.hpp"
 
 #include "core/flow_field.hpp"
-#include "io/verification_checks.hpp"
 #include "ui/style.hpp"
 
 #include <algorithm>
@@ -163,8 +162,6 @@ void wrappedDim(const std::string& text) {
 
 } // namespace
 
-VerificationWindow::VerificationWindow() : m_entries(allVerificationChecks().size()), m_current(m_entries.size()) {}
-
 // A check still running finishes first (the future's destructor waits); none takes long.
 VerificationWindow::~VerificationWindow() = default;
 
@@ -194,7 +191,7 @@ void VerificationWindow::launch(std::size_t index, double now) {
     m_current = index;
     m_checkStartedAt = now;
     m_followRunning = true;
-    m_pending = std::async(std::launch::async, allVerificationChecks()[index].run);
+    m_pending = std::async(std::launch::async, m_checks[index].run);
 }
 
 void VerificationWindow::poll(double now) {
@@ -221,7 +218,7 @@ double VerificationWindow::random() {
     return static_cast<double>(m_seed >> 8) / static_cast<double>(1u << 24);
 }
 
-std::optional<VerificationShow> VerificationWindow::draw() {
+std::optional<std::size_t> VerificationWindow::draw() {
     const double now = ImGui::GetTime();
     const double dt = m_lastTime < 0.0 ? 0.0 : std::min(now - m_lastTime, 1.0 / 20.0);
     m_lastTime = now;
@@ -238,8 +235,9 @@ std::optional<VerificationShow> VerificationWindow::draw() {
     const ImVec2 work = viewport->WorkSize;
     ImGui::SetNextWindowSize(ImVec2(std::min(700.0f * s, 0.9f * work.x), std::min(780.0f * s, work.y - 24.0f * s)),
                              ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(viewport->WorkPos + work * 0.5f, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));    ImGui::SetNextWindowSizeConstraints(ImVec2(520.0f * s, 460.0f * s), ImVec2(FLT_MAX, FLT_MAX));
-    std::optional<VerificationShow> show;
+    ImGui::SetNextWindowPos(viewport->WorkPos + work * 0.5f, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(520.0f * s, 460.0f * s), ImVec2(FLT_MAX, FLT_MAX));
+    std::optional<std::size_t> show;
     if (ImGui::Begin(k_windowTitle, &m_open, ImGuiWindowFlags_NoCollapse)) {
         drawHeader(now, dt);
         drawSummary(now);
@@ -380,7 +378,6 @@ void VerificationWindow::drawBadge(ImDrawList* dl, ImVec2 centre, float radius, 
 
 void VerificationWindow::drawSummary(double now) {
     const float s = uiScale();
-    const std::span<const VerificationCheck> checks = allVerificationChecks();
     const int total = static_cast<int>(m_entries.size());
     const int passed = passedCount();
     const bool done = complete() && !running();
@@ -406,7 +403,7 @@ void VerificationWindow::drawSummary(double now) {
 
     std::string line;
     if (running()) {
-        line = std::format("Check {} of {}: {}", m_current + 1, total, checks[m_current].title);
+        line = std::format("Check {} of {}: {}", m_current + 1, total, m_checks[m_current].title);
     } else if (done) {
         int exact = 0;
         long long samples = 0;
@@ -415,7 +412,7 @@ void VerificationWindow::drawSummary(double now) {
             samples += e.result->samples;
         }
         line = passed == total
-                   ? std::format("{} agree with theory to machine precision; the rest to the accuracy of their integration.",
+                   ? std::format("{} agree with theory to machine precision; the rest as closely as their method allows.",
                                  exact == total ? "All" : std::format("{} of {}", exact, total))
                    : "Open the failed checks below to see where the program and theory part ways.";
         centredText(line.c_str(), ImGui::GetColorU32(ImGuiCol_TextDisabled));
@@ -451,14 +448,13 @@ void VerificationWindow::drawSummary(double now) {
     ImGui::Spacing();
 }
 
-std::optional<VerificationShow> VerificationWindow::drawChecks(double now) {
-    std::optional<VerificationShow> show;
+std::optional<std::size_t> VerificationWindow::drawChecks(double now) {
+    std::optional<std::size_t> show;
     if (!ImGui::BeginChild("##checks", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
         ImGui::EndChild();
         return show;
     }
     const float s = uiScale();
-    const std::span<const VerificationCheck> checks = allVerificationChecks();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float rowHeight = 1.3f * ImGui::GetFrameHeight();
     const float meterWidth = 130.0f * s;
@@ -468,15 +464,15 @@ std::optional<VerificationShow> VerificationWindow::drawChecks(double now) {
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(255, 255, 255, 24));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(255, 255, 255, 34));
 
-    for (std::size_t i = 0; i < checks.size(); ++i) {
-        const VerificationCheck& check = checks[i];
+    for (std::size_t i = 0; i < m_checks.size(); ++i) {
+        const Check& check = m_checks[i];
         Entry& entry = m_entries[i];
-        if (i == 0 || std::string_view(check.group) != checks[i - 1].group) {
+        if (i == 0 || std::string_view(check.group) != m_checks[i - 1].group) {
             if (i > 0) ImGui::Spacing();
             int inGroup = 0;
             int passedInGroup = 0;
-            for (std::size_t k = 0; k < checks.size(); ++k) {
-                if (std::string_view(checks[k].group) != check.group) continue;
+            for (std::size_t k = 0; k < m_checks.size(); ++k) {
+                if (std::string_view(m_checks[k].group) != check.group) continue;
                 ++inGroup;
                 passedInGroup += m_entries[k].result && m_entries[k].result->passed;
             }
@@ -545,7 +541,7 @@ std::optional<VerificationShow> VerificationWindow::drawChecks(double now) {
         }
 
         if (entry.expanded && entry.result) {
-            if (std::optional<VerificationShow> pressed = drawDetails(i)) show = std::move(pressed);
+            if (drawDetails(i)) show = i;
         }
         ImGui::PopID();
     }
@@ -555,11 +551,11 @@ std::optional<VerificationShow> VerificationWindow::drawChecks(double now) {
     return show;
 }
 
-std::optional<VerificationShow> VerificationWindow::drawDetails(std::size_t index) {
+bool VerificationWindow::drawDetails(std::size_t index) {
     const float s = uiScale();
-    const VerificationCheck& check = allVerificationChecks()[index];
+    const Check& check = m_checks[index];
     const VerificationResult& r = *m_entries[index].result;
-    std::optional<VerificationShow> show;
+    bool show = false;
 
     const float indent = 14.0f * s + 0.72f * ImGui::GetFrameHeight() * 1.3f;
     ImGui::Indent(indent);
@@ -597,8 +593,8 @@ std::optional<VerificationShow> VerificationWindow::drawDetails(std::size_t inde
     if (!r.errorLabel.empty()) wrappedDim("Error: " + r.errorLabel + ".");
     if (!r.note.empty()) wrappedDim(r.note);
 
-    if (ImGui::SmallButton("Show in plot")) show = VerificationShow{check.scene(), check.title};
-    ImGui::SetItemTooltip("Load this flow into the plot, to look at it and play with it.\n"
+    if (ImGui::SmallButton(m_showLabel)) show = true;
+    ImGui::SetItemTooltip("Load this flow, to look at it and play with it.\n"
                           "(You are asked first if the scene has unsaved changes.)");
     ImGui::Spacing();
     ImGui::Unindent(indent);
@@ -606,14 +602,13 @@ std::optional<VerificationShow> VerificationWindow::drawDetails(std::size_t inde
 }
 
 std::string VerificationWindow::report() const {
-    const std::span<const VerificationCheck> checks = allVerificationChecks();
     std::string out = std::format("Potential Flow Lab: physics verification\n{} of {} checks passed.\n", passedCount(),
                                   m_entries.size());
-    for (std::size_t i = 0; i < checks.size(); ++i) {
+    for (std::size_t i = 0; i < m_checks.size(); ++i) {
         if (!m_entries[i].result) continue;
         const VerificationResult& r = *m_entries[i].result;
-        out += std::format("\n[{}] {} / {}\n", r.passed ? "PASS" : "FAIL", checks[i].group, checks[i].title);
-        out += std::format("  Theory: {}\n", checks[i].theory);
+        out += std::format("\n[{}] {} / {}\n", r.passed ? "PASS" : "FAIL", m_checks[i].group, m_checks[i].title);
+        out += std::format("  Theory: {}\n", m_checks[i].theory);
         out += std::format("  Error {} (tolerance {}): {}\n", errorText(r), toleranceText(r.tolerance), r.errorLabel);
         for (const Comparison& c : r.comparisons) out += std::format("  {}: program {}, theory {}\n", c.quantity, c.program, c.exact);
         if (!r.note.empty()) out += std::format("  {}\n", r.note);
