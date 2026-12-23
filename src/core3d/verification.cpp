@@ -794,7 +794,7 @@ Scene longFuselageScene() {
     Scene scene = sceneOf({UniformFlow{}, Body{.length = 30.0, .width = 1.0, .height = 1.0, .incidence = k_longAlpha, .lengthPanels = 24, .roundPanels = 32, .shape = BodyShape::Fuselage, .noseShare = 0.1, .tailShare = 0.15}});
     scene.view.box = {{-16.0, -4.0, -7.0}, {16.0, 4.0, 7.0}};
     scene.view.camera.frame(scene.view.box, 1.4);
-    scene.view.seeds = SeedPattern::Vertical;
+    scene.view.seeds = SeedPattern::VerticalSheet;
     return scene;
 }
 VerificationResult checkLongFuselage() {
