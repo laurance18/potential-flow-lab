@@ -56,6 +56,9 @@ constexpr Example3D k_examples[] = {
     {"wing_rectangular.json", "Wing: rectangular",
      "A flat wing of aspect ratio 5 at α = 6°. The pressure difference drives air round the tips, which\n"
      "leaves two trailing vortices, lowers the lift and causes induced drag."},
+    {"wing_tip_dye.json", "Wing: dye at the tips",
+     "Dye released just ahead of both tips. The flow round the tips, from the high pressure below the wing to the\n"
+     "low pressure above it, winds it up behind the wing."},
     {"wing_swept.json", "Wing: swept and tapered",
      "28° sweep, 5° dihedral, a NACA 24xx mean line and 3° of washout (tips turned nose down)."},
     {"wing_delta.json", "Wing: delta",
@@ -182,6 +185,15 @@ SceneElement elementFromJson(const json& j) {
     throw std::runtime_error("unknown element type \"" + type + "\"");
 }
 
+json rakeToJson(const DyeRake& r) {
+    return {{"x1", r.start.x}, {"y1", r.start.y}, {"z1", r.start.z}, {"x2", r.end.x}, {"y2", r.end.y}, {"z2", r.end.z}, {"emitters", r.emitters}};
+}
+
+DyeRake rakeFromJson(const json& j) {
+    const auto num = [&j](const char* key) { return j.at(key).get<double>(); };
+    return {.start = {num("x1"), num("y1"), num("z1")}, .end = {num("x2"), num("y2"), num("z2")}, .emitters = j.value("emitters", DyeRake{}.emitters)};
+}
+
 json viewToJson(const ViewSettings& v) {
     return {{"x_min", v.box.min.x},
             {"x_max", v.box.max.x},
@@ -286,7 +298,12 @@ using nlohmann::json;
 std::string scene3dToJson(const flow3d::Scene& scene) {
     json elements = json::array();
     for (const flow3d::SceneElement& e : scene.elements) elements.push_back(flow3d::elementToJson(e));
-    const json doc = {{"format", flow3d::k_format3d}, {"version", flow3d::k_version}, {"elements", elements}, {"view", flow3d::viewToJson(scene.view)}};
+    json doc = {{"format", flow3d::k_format3d}, {"version", flow3d::k_version}, {"elements", elements}, {"view", flow3d::viewToJson(scene.view)}};
+    if (!scene.rakes.empty()) {
+        json rakes = json::array();
+        for (const flow3d::DyeRake& r : scene.rakes) rakes.push_back(flow3d::rakeToJson(r));
+        doc["dye_rakes"] = rakes;
+    }
     return doc.dump(2);
 }
 
@@ -313,6 +330,19 @@ Scene3DLoadResult scene3dFromJson(std::string_view text) {
                 throw std::runtime_error(where + e.what());
             }
             if (const auto error = flow3d::elementError(scene.elements.back())) throw std::runtime_error(where + *error);
+        }
+        if (doc.contains("dye_rakes")) {
+            const json& rakes = doc.at("dye_rakes");
+            if (!rakes.is_array()) throw std::runtime_error("\"dye_rakes\" must be an array");
+            for (std::size_t i = 0; i < rakes.size(); ++i) {
+                const std::string where = "dye rake #" + std::to_string(i + 1) + ": ";
+                try {
+                    scene.rakes.push_back(flow3d::rakeFromJson(rakes[i]));
+                } catch (const std::exception& e) {
+                    throw std::runtime_error(where + e.what());
+                }
+                if (const auto error = flow3d::dyeRakeError(scene.rakes.back())) throw std::runtime_error(where + *error);
+            }
         }
         scene.view = flow3d::viewFromJson(doc.contains("view") ? doc.at("view") : json::object());
         try {

@@ -683,3 +683,41 @@ TEST_CASE("3D vortex ring in a stream: the body of fluid it holds on to") {
     const auto loops = std::ranges::count_if(lines, [](const Streamline& l) { return l.points.front() == l.points.back(); });
     CHECK(loops >= 21);
 }
+
+TEST_CASE("3D dye: a streakline of a steady flow lies on the streamline through its emitter") {
+    const FlowModel m = model({UniformFlow{}, VortexLine{.circulation = 6.0}});
+    DyeRake rake{.start = {-3.0, 1.0, 0.0}, .end = {-3.0, 0.0, 1.5}, .emitters = 3};
+    std::vector<DyeEmitter> emitters;
+    for (const Vec3 p : emitterPositions(rake)) emitters.push_back({p, 0});
+    REQUIRE(emitters.size() == 3);
+    CHECK(emitters[1].position == Vec3{-3.0, 0.5, 0.75});
+
+    DyeSystem dye;
+    dye.settings() = {.bounds = ViewSettings{}.box, .maxAge = 20.0, .releaseInterval = 0.05, .maxStepLength = 0.02};
+    for (int i = 0; i < 200; ++i) {
+        dye.step(1.0 / 60.0, emitters, [&](Vec3 p) { return m.field.velocity(p); }, [&](Vec3 p) { return m.field.inDomain(p); });
+    }
+    REQUIRE(dye.streaks().size() == 3);
+    for (std::size_t i = 0; i < 3; ++i) {
+        const Vec3 start = emitters[i].position;
+        const double r = std::hypot(start.y, start.z);
+        const DyeStreak& streak = dye.streaks()[i];
+        REQUIRE(streak.points.size() > 60);
+        for (const DyePoint& p : streak.points) {
+            CHECK(p.pos.x - start.x == Approx(p.age).epsilon(1e-6)); // carried along at V = 1
+            CHECK(std::hypot(p.pos.y, p.pos.z) == Approx(r).epsilon(1e-3));
+            const double turned = 6.0 / (2.0 * std::numbers::pi * r * r) * p.age;
+            const Vec3 expected{p.pos.x, start.y * std::cos(turned) - start.z * std::sin(turned), start.y * std::sin(turned) + start.z * std::cos(turned)};
+            CHECK(length(p.pos - expected) < 5e-3);
+        }
+    }
+    Mesh mesh;
+    addDye(mesh, dye.streaks()[0], {}, 0xffffffff, 0xff808080);
+    CHECK_FALSE(mesh.indices.empty());
+
+    rake.emitters = 1;
+    CHECK(emitterPositions(rake) == std::vector<Vec3>{{-3.0, 0.5, 0.75}});
+    CHECK_FALSE(dyeRakeError(rake).has_value());
+    rake.emitters = 0;
+    CHECK(dyeRakeError(rake).has_value());
+}

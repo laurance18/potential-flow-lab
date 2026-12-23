@@ -10,6 +10,7 @@ add_library(pfl_core3d STATIC
     scene.hpp scene.cpp
     streamlines.hpp streamlines.cpp
     particles.hpp particles.cpp
+    dye.hpp dye.cpp
     mesh.hpp mesh.cpp)
 target_include_directories(pfl_core3d PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(pfl_core3d PUBLIC pfl_core)

@@ -4,6 +4,7 @@
 #include "app/app_window.hpp"
 #include "app/platform_win32.hpp"
 #include "core/history.hpp"
+#include "core3d/dye.hpp"
 #include "core3d/mesh.hpp"
 #include "core3d/particles.hpp"
 #include "core3d/scene.hpp"
@@ -44,7 +45,14 @@ constexpr double k_crossingSeconds = 6.0; // at the typical speed a particle cro
 constexpr double k_particleLifetime = 6.0; // seconds before a particle starts again
 constexpr float k_particleSize = 3.0f;    // pixels at 96 dpi
 
+// Dye, in seconds on screen as the particles.
+constexpr double k_dyeReleaseInterval = 1.0 / 30.0;
+constexpr double k_dyeLifetime = 12.0;
+constexpr unsigned k_dyePulse = 15; // releases
+
 // Sizes of what is drawn, in box diagonals.
+constexpr double k_dyeRadius = 0.0022;
+constexpr double k_dyeGap = 0.05;
 constexpr double k_tubeRadius = 0.0016;
 constexpr double k_arrowSize = 0.016;
 constexpr double k_arrowSpacing = 0.22;
@@ -71,8 +79,19 @@ constexpr int k_captureDelayFrames = 3; // so no menu or dialog is in a saved pi
 constexpr int k_batchWarmupFrames = 6;  // so the layout has settled
 constexpr double k_noticeSeconds = 6.0;
 
+// Half as bright.
+Color dimmed(Color color) { return ((color >> 1) & 0x007f7f7fu) | (color & 0xff000000u); }
+
 // Actions that throw away the current scene, so they may need confirmation first.
 enum class DiscardingAction { None, New, Open, Example, StartScreen, Quit };
+
+// What undo and redo bring back.
+struct Snapshot {
+    std::vector<SceneElement> elements;
+    std::vector<DyeRake> rakes;
+
+    friend bool operator==(const Snapshot&, const Snapshot&) = default;
+};
 
 class App3D {
 public:
@@ -97,12 +116,16 @@ private:
     void setScene(Scene scene, std::filesystem::path path, const Example3D* example = nullptr);
     void addElement(ElementKind kind);
     void removeElement(std::size_t index);
+    void addRake();
+    void removeRake(std::size_t index);
+    void rakesEdited();
     void sceneEdited();
     void sliceEdited();
     void commitEdit();
     void undo();
     void redo();
-    void showElements(std::vector<SceneElement> elements);
+    Snapshot snapshot() const { return {m_scene.elements, m_scene.rakes}; }
+    void show(Snapshot snapshot);
     void updateTitle();
     void onCloseRequested();
 
@@ -116,6 +139,7 @@ private:
     void updateFlow();
     void buildMeshes();
     void updateSlice();
+    void updateDye(double dt);
     void renderScene(double dt);
     StatusLine statusLine() const;
     double animationTimeScale() const;
@@ -146,11 +170,13 @@ private:
     bool m_flowDirty = true;
     ParticleSystem m_particles{k_particleCount};
     bool m_respawnParticles = true;
+    DyeSystem m_dye;
+    std::vector<int> m_dyeEmitters; // of each rake that feeds m_dye
 
     std::filesystem::path m_path;
     const Example3D* m_example = nullptr; // the built-in example shown, until the scene is saved
     bool m_dirty = false;
-    SnapshotHistory<std::vector<SceneElement>> m_history;
+    SnapshotHistory<Snapshot> m_history;
     bool m_uncommitted = false; // an edit since the last commit to m_history
 
     // UI state.
@@ -247,7 +273,9 @@ void App3D::frame(double dt) {
     const float toolWidth = toolbarWidth();
     const float bodyHeight = std::max(workSize.y - statusHeight, 1.0f);
     const float panelWidth = elementsPanelWidth(workSize.x - toolWidth);
-    if (const std::optional<ElementKind> kind = drawElementToolbar(workPos, ImVec2(toolWidth, bodyHeight))) addElement(*kind);
+    const ToolbarResult3D tool = drawElementToolbar(workPos, ImVec2(toolWidth, bodyHeight));
+    if (tool.element) addElement(*tool.element);
+    if (tool.rake) addRake();
 
     m_viewPos = ImVec2(workPos.x + toolWidth, workPos.y);
     m_viewSize = ImVec2(std::max(workSize.x - toolWidth - panelWidth, 1.0f), bodyHeight);
@@ -278,6 +306,7 @@ void App3D::frame(double dt) {
         sceneEdited();
     }
     if (view.sliceMoved) sliceEdited();
+    if (view.rakeEdited) rakesEdited();
 
     const std::optional<std::size_t> reveal = std::exchange(m_reveal, std::nullopt);
     const ElementsPanelResult panel = drawElementsPanel(ImVec2(m_viewPos.x + m_viewSize.x, workPos.y), ImVec2(panelWidth, bodyHeight),
@@ -285,7 +314,11 @@ void App3D::frame(double dt) {
     if (panel.selected) m_selected = panel.selected;
     if (panel.edited) sceneEdited();
     if (panel.remove) removeElement(*panel.remove);
-    if (m_selected && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+    if (panel.rakeEdited) rakesEdited();
+    if (panel.removeRake) removeRake(*panel.removeRake);
+    if (view.removeRake) {
+        removeRake(*view.removeRake);
+    } else if (m_selected && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
         !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
         removeElement(*m_selected);
     }
@@ -333,6 +366,7 @@ void App3D::handleMenu(const MenuActions& actions) {
     if (actions.redo) redo();
     if (actions.clearAll) {
         m_scene.elements.clear();
+        m_scene.rakes.clear();
         m_selected.reset();
         sceneEdited();
     }
@@ -429,7 +463,8 @@ void App3D::setScene(Scene scene, std::filesystem::path path, const Example3D* e
     m_dirty = false;
     m_selected.reset();
     m_reveal.reset();
-    m_history.reset(m_scene.elements);
+    m_dye.clear();
+    m_history.reset(snapshot());
     m_uncommitted = false;
     m_flowDirty = true;
     m_respawnParticles = true;
@@ -469,6 +504,33 @@ void App3D::removeElement(std::size_t index) {
     sceneEdited();
 }
 
+// Across the stream, or upright without one, where the stream enters the region.
+void App3D::addRake() {
+    const Box3& box = m_scene.view.box;
+    const Vec3 along = m_model.freeStreamSpeed > 0.0 ? normalized(m_model.field.freeStream) : Vec3{1.0, 0.0, 0.0};
+    const auto [side, up] = frameAround(along);
+    // The next ones beside the first, alternately to the left and to the right.
+    const auto n = static_cast<int>(m_scene.rakes.size());
+    const double offset = (n % 2 == 0 ? 1.0 : -1.0) * ((n + 1) / 2) * 0.12 * box.halfExtent(side);
+    const Vec3 middle = box.center() - along * (0.8 * box.halfExtent(along)) + side * offset;
+    m_scene.rakes.push_back({.start = middle - up * (0.45 * box.halfExtent(up)), .end = middle + up * (0.45 * box.halfExtent(up))});
+    rakesEdited();
+}
+
+void App3D::removeRake(std::size_t index) {
+    if (index >= m_scene.rakes.size()) return;
+    m_scene.rakes.erase(m_scene.rakes.begin() + static_cast<std::ptrdiff_t>(index));
+    m_dye.detach();
+    rakesEdited();
+}
+
+// Rakes are saved with the scene but do not change the flow.
+void App3D::rakesEdited() {
+    m_dirty = true;
+    m_uncommitted = true;
+    updateTitle();
+}
+
 void App3D::sliceEdited() {
     m_dirty = true;
     m_sliceDirty = true;
@@ -485,24 +547,25 @@ void App3D::sceneEdited() {
 // Edits go into the undo history once they are finished, so a whole drag is one step.
 void App3D::commitEdit() {
     if (!m_uncommitted || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
-    m_history.commit(m_scene.elements);
+    m_history.commit(snapshot());
     m_uncommitted = false;
 }
 
 void App3D::undo() {
     if (ImGui::IsAnyItemActive()) return; // let go of the drag first
-    if (std::optional<std::vector<SceneElement>> previous = m_history.undo(m_scene.elements)) showElements(std::move(*previous));
+    if (std::optional<Snapshot> previous = m_history.undo(snapshot())) show(std::move(*previous));
     m_uncommitted = false;
 }
 
 void App3D::redo() {
     if (ImGui::IsAnyItemActive()) return;
-    if (std::optional<std::vector<SceneElement>> next = m_history.redo(m_scene.elements)) showElements(std::move(*next));
+    if (std::optional<Snapshot> next = m_history.redo(snapshot())) show(std::move(*next));
     m_uncommitted = false;
 }
 
-void App3D::showElements(std::vector<SceneElement> elements) {
-    m_scene.elements = std::move(elements);
+void App3D::show(Snapshot snapshot) {
+    m_scene.elements = std::move(snapshot.elements);
+    m_scene.rakes = std::move(snapshot.rakes);
     if (m_selected && *m_selected >= m_scene.elements.size()) m_selected.reset();
     m_dirty = true;
     m_flowDirty = true;
@@ -723,6 +786,39 @@ void App3D::buildMeshes() {
     m_sliceDirty = true;
 }
 
+// Moves the dye on and draws it anew.
+void App3D::updateDye(double dt) {
+    if (m_scene.rakes.empty() && m_dye.streaks().empty()) return;
+    const FlowField& field = m_model.field;
+    if (!(m_referenceSpeed > 0.0)) m_dye.clear();
+    Mesh mesh;
+    if (m_referenceSpeed > 0.0) {
+        const double diagonal = m_scene.view.box.diagonal();
+        const double timeScale = animationTimeScale();
+        // A moved rake keeps feeding its streaks; another number of emitters starts new ones.
+        std::vector<int> counts;
+        std::vector<DyeEmitter> emitters;
+        for (std::size_t i = 0; i < m_scene.rakes.size(); ++i) {
+            for (const Vec3 p : emitterPositions(m_scene.rakes[i])) emitters.push_back({p, i});
+            counts.push_back(m_scene.rakes[i].emitters);
+        }
+        if (counts != m_dyeEmitters) m_dye.detach();
+        m_dyeEmitters = std::move(counts);
+
+        m_dye.settings() = {.bounds = m_scene.view.box, .maxAge = k_dyeLifetime, .releaseInterval = k_dyeReleaseInterval, .maxStepLength = diagonal / 300.0};
+        const double guard = diagonal / 400.0;
+        m_dye.step(
+            dt, emitters, [&field, timeScale](Vec3 p) { return field.velocity(p) * timeScale; },
+            [&field, guard](Vec3 p) { return field.inDomain(p) && field.singularDistance(p) >= guard; });
+        const DyeLook look{.radius = k_dyeRadius * diagonal, .pulse = k_dyePulse, .maxAge = k_dyeLifetime, .widestGap = k_dyeGap * diagonal};
+        for (const DyeStreak& streak : m_dye.streaks()) {
+            const auto colour = static_cast<Color>(dyeColor(streak.colour));
+            addDye(mesh, streak, look, colour, dimmed(colour));
+        }
+    }
+    m_renderer.setDye(mesh);
+}
+
 void App3D::renderScene(double dt) {
     const ViewSettings& view = m_scene.view;
     const bool particles = view.showParticles && m_referenceSpeed > 0.0;
@@ -732,6 +828,7 @@ void App3D::renderScene(double dt) {
         m_particles.step(m_model.field, dt * animationTimeScale(), settings);
         m_renderer.setParticles(m_particles.particles());
     }
+    updateDye(dt);
     const ImVec2 fbScale = ImGui::GetIO().DisplayFramebufferScale;
     m_renderer.render({.camera = view.camera,
                        .sceneRadius = length(view.camera.target - view.box.center()) + 0.75 * view.box.diagonal(),

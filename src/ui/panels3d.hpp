@@ -49,12 +49,18 @@ struct MenuActions {
 MenuActions drawMenuBar(Scene& scene, const MenuState& state);
 
 // The element type whose icon was clicked.
-std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size);
+struct ToolbarResult3D {
+    std::optional<ElementKind> element;
+    bool rake = false;
+};
+ToolbarResult3D drawElementToolbar(ImVec2 pos, ImVec2 size);
 
 struct ElementsPanelResult {
     bool edited = false; // a parameter changed (already applied to the scene)
     std::optional<std::size_t> remove;
     std::optional<std::size_t> selected; // an element was opened or used
+    bool rakeEdited = false;             // a dye rake changed (likewise)
+    std::optional<std::size_t> removeRake;
 };
 
 float elementsPanelWidth(float available);

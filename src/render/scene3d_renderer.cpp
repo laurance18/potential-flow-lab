@@ -56,6 +56,7 @@ void Scene3DRenderer::MeshBuffers::draw() const {
 bool Scene3DRenderer::init(std::string& error) {
     if (!reloadShaders(error)) return false;
     m_opaque.init();
+    m_dye.init();
     m_translucent.init();
 
     m_lineVao = VertexArray::create();
@@ -198,6 +199,7 @@ void Scene3DRenderer::render(const Scene3DFrame& frame) {
     };
     useMeshProgram();
     m_opaque.draw();
+    m_dye.draw();
 
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);

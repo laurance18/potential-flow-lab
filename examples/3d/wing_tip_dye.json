@@ -1,0 +1,13 @@
+{
+  "format": "pfl-scene-3d",
+  "version": 1,
+  "elements": [
+    {"type": "uniform", "speed": 1, "azimuth_deg": 0, "elevation_deg": 0},
+    {"type": "wing", "x": 0, "y": 0, "z": 0, "span": 4, "root_chord": 1, "incidence_deg": 10}
+  ],
+  "dye_rakes": [
+    {"x1": -1.2, "y1": 1.95, "z1": -0.45, "x2": -1.2, "y2": 1.95, "z2": 0.25, "emitters": 9},
+    {"x1": -1.2, "y1": -1.95, "z1": -0.45, "x2": -1.2, "y2": -1.95, "z2": 0.25, "emitters": 9}
+  ],
+  "view": {"x_min": -2, "x_max": 7, "y_min": -3, "y_max": 3, "z_min": -2, "z_max": 2, "streamlines": false, "particles": false, "wakes": false}
+}

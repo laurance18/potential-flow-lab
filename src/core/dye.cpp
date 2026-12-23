@@ -22,15 +22,4 @@ std::optional<std::string> dyeRakeError(const DyeRake& rake) {
     return std::nullopt;
 }
 
-void DyeSystem::detach() {
-    for (std::size_t i = 0; i < m_attached; ++i) m_streaks[i].attached = false;
-    m_attached = 0;
-}
-
-void DyeSystem::clear() {
-    m_streaks.clear();
-    m_attached = 0;
-    m_sinceRelease = 0.0;
-}
-
 } // namespace pfl

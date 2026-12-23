@@ -2,6 +2,7 @@
 // OpenGL here: render/scene3d_renderer.hpp uploads the vectors as they are.
 #pragma once
 
+#include "core3d/dye.hpp"
 #include "core3d/flow_field.hpp"
 #include "core3d/slice.hpp"
 #include "core3d/streamlines.hpp"
@@ -75,6 +76,15 @@ void addWake(Mesh& mesh, const VortexLattice& lattice, const FlowField& field, c
 // turns the way the fingers of the right hand curl.
 void addVortex(Mesh& mesh, const VortexLine& vortex, const FlowField& field, const Box3& box, double radius, Color color);
 void addVortex(Mesh& mesh, const VortexRing& vortex, const FlowField& field, const Box3& box, double radius, Color color);
+
+struct DyeLook {
+    double radius = 0.01;
+    std::uint32_t pulse = 15; // releases of one brightness
+    double maxAge = 12.0;     // the dye thins out over the last part of its life
+    double widestGap = 0.5;   // two releases farther apart are not joined: they went round different sides
+};
+// A streak of dye as a tube, in pulses of `bright` and `dim`.
+void addDye(Mesh& mesh, const DyeStreak& streak, const DyeLook& look, Color bright, Color dim);
 
 // The cut through the flow, in the `color` of the velocity at each node and without shading, so that its colours are
 // those of the scale. Cells that are not all in the fluid are left out.

@@ -14,6 +14,8 @@ constexpr int k_coneSides = 12;
 constexpr double k_bendCosine = 0.9994; // a tube gets a new ring where it has turned by 2 degrees ...
 constexpr double k_longestPiece = 8.0;  // ... or after this many radii, so its colour can change
 constexpr double k_faintestVortex = 0.05; // of a wake that is drawn, by its radius against the strongest
+constexpr double k_dyeFade = 0.3;       // share of its life over which dye thins out ...
+constexpr int k_dyeFadeSteps = 6;       // ... in this many steps
 constexpr Color k_capColor = rgba(92, 98, 112);
 
 std::uint32_t addVertex(Mesh& mesh, Vec3 p, Vec3 n, Color color) {
@@ -297,6 +299,36 @@ void addVortex(Mesh& mesh, const VortexRing& vortex, const FlowField& field, con
         curve.push_back(vortex.position + (u * std::cos(angle) + v * std::sin(angle)) * vortex.radius);
     }
     addVortexCurve(mesh, curve, field, box, radius, color);
+}
+
+void addDye(Mesh& mesh, const DyeStreak& streak, const DyeLook& look, Color bright, Color dim) {
+    // Pieces of one brightness and thickness. Neighbours share the point where they meet.
+    Streamline piece;
+    int looks = -1;
+    const auto finish = [&] {
+        if (piece.points.size() > 1) {
+            piece.speeds.assign(piece.points.size(), 0.0);
+            const Color color = looks % 2 == 0 ? bright : dim;
+            const double thickness = 1.0 - static_cast<double>(looks / 2) / k_dyeFadeSteps;
+            addTube(mesh, piece, look.radius * thickness, [color](double) { return color; });
+        }
+        piece.points.clear();
+    };
+    const double fadeFrom = (1.0 - k_dyeFade) * look.maxAge;
+    for (const DyePoint& p : streak.points) {
+        if (!p.alive || (!piece.points.empty() && length(p.pos - piece.points.back()) > look.widestGap)) finish();
+        if (!p.alive) continue;
+        const double faded = std::clamp((p.age - fadeFrom) / (look.maxAge - fadeFrom), 0.0, 1.0);
+        const int step = std::min(static_cast<int>(faded * k_dyeFadeSteps), k_dyeFadeSteps - 1);
+        const int mine = 2 * step + static_cast<int>((p.serial / std::max(look.pulse, 1u)) % 2);
+        if (mine != looks && !piece.points.empty()) {
+            piece.points.push_back(p.pos);
+            finish();
+        }
+        looks = mine;
+        piece.points.push_back(p.pos);
+    }
+    finish();
 }
 
 void addSlice(Mesh& mesh, const SliceGrid& grid, const std::function<Color(Vec3)>& color) {

@@ -8,6 +8,7 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <format>
@@ -52,10 +53,10 @@ bool dragDirection(Direction& direction, const char* what) {
     return changed;
 }
 
-bool dragPoint(Vec3& p, double speed, const char* what) {
-    bool changed = dragNumber("x₀", p.x, speed, std::format("x coordinate of the {}", what).c_str());
-    changed |= dragNumber("y₀", p.y, speed, std::format("y coordinate of the {}", what).c_str());
-    changed |= dragNumber("z₀", p.z, speed, std::format("z coordinate of the {} (z is up)", what).c_str());
+bool dragPoint(Vec3& p, double speed, const char* what, const std::array<const char*, 3>& labels = {"x₀", "y₀", "z₀"}) {
+    bool changed = dragNumber(labels[0], p.x, speed, std::format("x coordinate of the {}", what).c_str());
+    changed |= dragNumber(labels[1], p.y, speed, std::format("y coordinate of the {}", what).c_str());
+    changed |= dragNumber(labels[2], p.z, speed, std::format("z coordinate of the {} (z is up)", what).c_str());
     return changed;
 }
 
@@ -451,7 +452,7 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
         if (ImGui::MenuItem("Export image (PNG)...")) actions.exportImage = true;
         ImGui::SetItemTooltip("Save the 3D view as it is shown now, without the view buttons.");
         ImGui::Separator();
-        if (ImGui::MenuItem("Clear All", nullptr, false, !scene.elements.empty())) actions.clearAll = true;
+        if (ImGui::MenuItem("Clear All", nullptr, false, !scene.elements.empty() || !scene.rakes.empty())) actions.clearAll = true;
         ImGui::Separator();
         if (state.canReloadShaders && ImGui::MenuItem("Reload shaders", "Ctrl+R")) actions.reloadShaders = true;
         if (ImGui::MenuItem("New 2D window")) actions.new2dWindow = true;
@@ -499,8 +500,8 @@ void drawRingIcon(ImDrawList* dl, ImVec2 c, float size) {
     drawArrowHead(dl, tip, ImVec2(1.0f, 0.0f), 0.32f * h, k_vortexColor);
 }
 
-std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size) {
-    std::optional<ElementKind> chosen;
+ToolbarResult3D drawElementToolbar(ImVec2 pos, ImVec2 size) {
+    ToolbarResult3D chosen;
     const float s = uiScale();
     const float button = size.x - 12.0f * s;
     ImGui::SetNextWindowPos(pos);
@@ -509,6 +510,14 @@ std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 6.0f * s));
     ImGui::Begin("##toolbar3d", nullptr, k_fixedPanel | ImGuiWindowFlags_NoScrollbar);
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    // Draws the background of the last button and returns its middle.
+    const auto buttonBackground = [&] {
+        const ImGuiCol background = ImGui::IsItemActive() ? ImGuiCol_ButtonActive : ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        dl->AddRectFilled(min, max, ImGui::GetColorU32(background), 6.0f * s);
+        return (min + max) * 0.5f;
+    };
     for (const ElementKind kind : k_elementKinds) {
         // The 2D mode's icon of the same flow.
         const pfl::ElementKind icon = kind == ElementKind::Uniform  ? pfl::ElementKind::Uniform
@@ -517,17 +526,18 @@ std::optional<ElementKind> drawElementToolbar(ImVec2 pos, ImVec2 size) {
                                       : kind == ElementKind::VortexLine ? pfl::ElementKind::Vortex
                                                                         : pfl::ElementKind::Wall;
         ImGui::PushID(static_cast<int>(kind));
-        if (ImGui::InvisibleButton("##add", ImVec2(button, button))) chosen = kind;
-        const ImGuiCol background = ImGui::IsItemActive() ? ImGuiCol_ButtonActive : ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button;
-        const ImVec2 min = ImGui::GetItemRectMin();
-        const ImVec2 max = ImGui::GetItemRectMax();
-        dl->AddRectFilled(min, max, ImGui::GetColorU32(background), 6.0f * s);
-        if (kind == ElementKind::Wing) drawWingIcon(dl, (min + max) * 0.5f, 0.78f * button);
-        else if (kind == ElementKind::VortexRing) drawRingIcon(dl, (min + max) * 0.5f, 0.78f * button);
-        else drawToolIcon(dl, (min + max) * 0.5f, 0.78f * button, icon);
+        if (ImGui::InvisibleButton("##add", ImVec2(button, button))) chosen.element = kind;
+        const ImVec2 centre = buttonBackground();
+        if (kind == ElementKind::Wing) drawWingIcon(dl, centre, 0.78f * button);
+        else if (kind == ElementKind::VortexRing) drawRingIcon(dl, centre, 0.78f * button);
+        else drawToolIcon(dl, centre, 0.78f * button, icon);
         ImGui::SetItemTooltip("Add: %s", kindName(kind));
         ImGui::PopID();
     }
+    ImGui::Separator();
+    if (ImGui::InvisibleButton("##rake", ImVec2(button, button))) chosen.rake = true;
+    drawDyeRakeIcon(dl, buttonBackground(), 0.78f * button);
+    ImGui::SetItemTooltip("Add: Dye rake\nA line of emitters that release dye into the flow. Drag its ends to place it.");
     ImGui::End();
     ImGui::PopStyleVar(2);
     return chosen;
@@ -576,6 +586,30 @@ ElementsPanelResult drawElementsPanel(ImVec2 pos, ImVec2 size, Scene& scene, con
             ImGui::Unindent(6.0f * uiScale());
             ImGui::Spacing();
         }
+        ImGui::PopID();
+    }
+    for (std::size_t i = 0; i < scene.rakes.size(); ++i) {
+        if (i == 0) ImGui::SeparatorText("Dye rakes");
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::PushID("rake");
+        bool keep = true;
+        ImGui::PushStyleColor(ImGuiCol_Text, dyeColor(i));
+        const bool open = ImGui::CollapsingHeader(std::format("Rake {}###header", i + 1).c_str(), &keep);
+        ImGui::PopStyleColor();
+        if (!keep) result.removeRake = i;
+        if (open) {
+            ImGui::Indent(6.0f * uiScale());
+            DyeRake edited = scene.rakes[i];
+            bool changed = dragCount("Emitters", edited.emitters, 1, k_maxRakeEmitters, 1, "Streaks of dye, evenly spaced from one end to the other");
+            changed |= dragPoint(edited.start, moveSpeed, "first end", {"x₁", "y₁", "z₁"});
+            changed |= dragPoint(edited.end, moveSpeed, "other end", {"x₂", "y₂", "z₂"});
+            if (changed && !dyeRakeError(edited)) {
+                scene.rakes[i] = edited;
+                result.rakeEdited = true;
+            }
+            ImGui::Unindent(6.0f * uiScale());
+        }
+        ImGui::PopID();
         ImGui::PopID();
     }
     const bool onlyWings = wings && !model.field.singular();

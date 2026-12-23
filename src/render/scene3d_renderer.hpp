@@ -43,6 +43,7 @@ public:
     bool resize(int width, int height);
 
     void setOpaque(const flow3d::Mesh& mesh) { m_opaque.upload(mesh); }
+    void setDye(const flow3d::Mesh& mesh) { m_dye.upload(mesh); } // opaque too, but new in every frame
     void setTranslucent(const flow3d::Mesh& mesh) { m_translucent.upload(mesh); }
     void setLines(std::span<const flow3d::LineVertex> lines);
     void setParticles(std::span<const flow3d::Particle> particles);
@@ -69,6 +70,7 @@ private:
     ShaderProgram m_lineProgram;
     ShaderProgram m_particleProgram;
     MeshBuffers m_opaque;
+    MeshBuffers m_dye;
     MeshBuffers m_translucent;
     VertexArray m_lineVao;
     Buffer m_lineBuffer;

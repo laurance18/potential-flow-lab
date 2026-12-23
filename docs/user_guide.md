@@ -626,6 +626,10 @@ What the model leaves out:
   |V − V∞|, which is what the elements add to the uniform flow. A slice across x behind a wing shows its two tip
   vortices that way. Drag the white arrows on its edge to move it. With the mouse over it, the status bar
   shows the position, the velocity, its size and Cp at that point.
+- **Dye** (the last icon on the left): a rake, a line of emitters that release dye into the flow in light and dark
+  pulses, which stretch where the flow is fast. Drag its ends, or the line itself, across the view, or type the
+  coordinates under *Dye rakes* in the panel. Delete removes the rake under the mouse. Rakes are saved with the
+  scene.
 - **Stagnation points** as white balls, and **tracer particles** carried by the flow.
 
 View → **Region shown** sets the limits of the box. Streamlines, bodies and particles are worked out

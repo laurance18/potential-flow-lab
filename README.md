@@ -24,7 +24,7 @@ other in a second window. The 2D mode is the full program and the 3D mode is a f
   Several wings and walls act on each other (tail in the downwash, formation flight, ground effect).
 - A camera to turn, move and zoom, with front, side and top views, in perspective or not.
 - Streamlines as tubes coloured by speed, from a grid across the stream or a single sheet; tracer
-  particles; stagnation points.
+  particles; dye rakes; stagnation points.
 - A movable slice coloured by speed, Cp or the disturbance of the stream, with the flow under the mouse in the
   status bar.
 - Body surfaces (sphere, Rankine half-body and ovoid, a sphere near the ground, ...) traced from

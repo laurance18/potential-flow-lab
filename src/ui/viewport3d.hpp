@@ -4,7 +4,8 @@
 // Left drag turns the view, right or middle drag (or Shift + left) moves it, the wheel zooms. A click on
 // a marker selects its element. Dragging a marker moves the element across the view; the selected one also
 // has an arrow along each axis to drag it by, and the arrow of a direction can be turned by its tip. A slice
-// has a handle that moves it along its axis.
+// has a handle that moves it along its axis. Dye rakes are dragged by their ends or as a whole; Delete removes the
+// one under the mouse.
 #pragma once
 
 #include "core3d/scene.hpp"
@@ -31,10 +32,10 @@ struct ViewportContent {
 
 // What the mouse holds from one frame to the next.
 struct ViewportState {
-    enum class Handle { Element, Direction, Slice };
+    enum class Handle { Element, Direction, Slice, Rake, RakeStart, RakeEnd };
     struct Drag {
         Handle handle = Handle::Element;
-        std::size_t element = 0;
+        std::size_t index = 0;    // of the element or rake
         std::optional<Vec3> axis; // moves along it; without one, across the view
         Vec3 start;               // where the thing dragged was ...
         Vec3 grabbed;             // ... and the point of the plane or axis that the mouse took hold of
@@ -50,6 +51,8 @@ struct ViewportResult {
     std::optional<std::size_t> element; // the marker clicked or dragged
     bool edited = false;                // an element was moved or turned (already applied to the scene)
     bool sliceMoved = false;            // likewise scene.view.slice
+    bool rakeEdited = false;            // likewise a rake
+    std::optional<std::size_t> removeRake;
     std::optional<Vec3> probe;          // the point of the slice under the mouse
 };
 

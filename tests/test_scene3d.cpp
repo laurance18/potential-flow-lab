@@ -34,6 +34,7 @@ flow3d::Scene sampleScene() {
     scene.elements.push_back(wing);
     scene.elements.push_back(flow3d::VortexLine{.circulation = -1.25, .position = {0.0, 1.0, 2.0}, .axis = {0.5, 0.25}});
     scene.elements.push_back(flow3d::VortexRing{.circulation = 3.5, .position = {1.0, 0.0, 0.5}, .axis = {-0.5, 0.75}, .radius = 0.625});
+    scene.rakes = {{.start = {-1.0, 0.5, 0.25}, .end = {-1.0, 0.5, 1.25}, .emitters = 5}, {}};
     scene.view.showWakes = false;
     scene.view.slice = {.show = true, .axis = flow3d::SliceAxis::Z, .position = 0.375, .quantity = flow3d::SliceQuantity::Disturbance};
     scene.view.box = {{-1.0, -2.0, -3.0}, {4.0, 5.0, 6.0}};
@@ -107,6 +108,7 @@ TEST_CASE("3D scene: saving and loading gives the same scene") {
     CHECK(s.view.showWings);
     CHECK_FALSE(s.view.showWakes);
     CHECK(s.view.slice == scene.view.slice);
+    CHECK(s.rakes == scene.rakes);
     CHECK(s.view.box == scene.view.box);
     CHECK(s.view.camera.target == scene.view.camera.target);
     CHECK(s.view.camera.azimuth == Approx(0.5));
@@ -147,6 +149,9 @@ TEST_CASE("3D scene: files that are wrong are refused with a reason") {
     CHECK(error(head + R"({"streamline_density": 100000}})").find("density") != std::string::npos);
     CHECK(error(head + R"({"camera": {"distance": 0}}})").find("camera") != std::string::npos);
     CHECK(error(head + R"({"streamline_seeds": "spiral"}})").find("spiral") != std::string::npos);
+    const std::string rakes = R"({"format": "pfl-scene-3d", "version": 1, "elements": [], "dye_rakes": )";
+    CHECK(error(rakes + R"([{"x1": 0, "y1": 0, "z1": 0, "x2": 1, "y2": 0, "z2": 0, "emitters": 99}]})").find("dye rake #1") != std::string::npos);
+    CHECK(error(rakes + R"([{"x1": 0}]})").find("dye rake #1") != std::string::npos);
     CHECK(error(head + R"({"slice": {"axis": "w"}}})").find("axis \"w\"") != std::string::npos);
     CHECK(error(head + R"({"slice": {"quantity": "heat"}}})").find("heat") != std::string::npos);
 }

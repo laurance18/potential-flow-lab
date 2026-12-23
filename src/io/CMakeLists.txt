@@ -33,6 +33,7 @@ pfl_embed_resources(pfl_examples
         examples/3d/vortex_ring_ground.json
         examples/3d/swirling_flow.json
         examples/3d/wing_rectangular.json
+        examples/3d/wing_tip_dye.json
         examples/3d/wing_swept.json
         examples/3d/wing_delta.json
         examples/3d/wing_elliptical.json

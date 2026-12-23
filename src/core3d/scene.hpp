@@ -8,6 +8,7 @@
 #pragma once
 
 #include "core3d/camera.hpp"
+#include "core3d/dye.hpp"
 #include "core3d/elements.hpp"
 #include "core3d/flow_field.hpp"
 #include "core3d/slice.hpp"
@@ -41,6 +42,7 @@ struct ViewSettings {
 
 struct Scene {
     std::vector<SceneElement> elements;
+    std::vector<DyeRake> rakes;
     ViewSettings view;
 };
 

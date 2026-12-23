@@ -228,7 +228,7 @@ std::optional<HandleShape> axisHandle(Vec3 centre, Vec3 axis, ImU32 colour, cons
     const std::optional<ImVec2> a = onScreen(centre + axis * (k_axisGap * unit));
     const std::optional<ImVec2> b = onScreen(centre + axis * (k_axisArrow * unit));
     if (!a || !b || distance(*a, *b) < k_shortestArrow * s) return std::nullopt;
-    HandleShape shape{.a = *a, .b = *b, .reach = 7.0f * s, .colour = colour};
+    HandleShape shape{.drag = {}, .a = *a, .b = *b, .reach = 7.0f * s, .colour = colour};
     shape.drag.axis = axis;
     shape.drag.start = centre;
     return shape;
@@ -239,21 +239,33 @@ std::vector<HandleShape> collectHandles(Scene& scene, std::optional<std::size_t>
     using Handle = ViewportState::Handle;
     const float s = uiScale();
     std::vector<HandleShape> handles;
+    for (std::size_t i = 0; i < scene.rakes.size(); ++i) {
+        for (const Handle end : {Handle::RakeStart, Handle::RakeEnd}) {
+            const Vec3 p = end == Handle::RakeStart ? scene.rakes[i].start : scene.rakes[i].end;
+            const std::optional<ImVec2> at = onScreen(p);
+            if (!at) continue;
+            HandleShape shape{.drag = {}, .a = *at, .b = *at, .reach = 9.0f * s, .colour = dyeColor(i)};
+            shape.drag.handle = end;
+            shape.drag.index = i;
+            shape.drag.start = p;
+            handles.push_back(shape);
+        }
+    }
     if (selected && *selected < scene.elements.size()) {
         SceneElement& element = scene.elements[*selected];
         if (const std::optional<Vec3> anchor = anchorPoint(element)) {
             if (const Direction* direction = elementDirection(element)) {
                 if (const auto tip = onScreen(*anchor + direction->unit() * arrow)) {
-                    HandleShape shape{.a = *tip, .b = *tip, .reach = 9.0f * s, .colour = elementColor(element)};
+                    HandleShape shape{.drag = {}, .a = *tip, .b = *tip, .reach = 9.0f * s, .colour = elementColor(element)};
                     shape.drag.handle = Handle::Direction;
-                    shape.drag.element = *selected;
+                    shape.drag.index = *selected;
                     handles.push_back(shape);
                 }
             }
             const std::array<Vec3, 3> axes = {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}};
             for (std::size_t i = 0; i < 3; ++i) {
                 if (std::optional<HandleShape> shape = axisHandle(*anchor, axes[i], k_axisColors[i], onScreen)) {
-                    shape->drag.element = *selected;
+                    shape->drag.index = *selected;
                     handles.push_back(*shape);
                 }
             }
@@ -271,15 +283,49 @@ std::vector<HandleShape> collectHandles(Scene& scene, std::optional<std::size_t>
             handles.push_back(*shape);
         }
     }
+    for (std::size_t i = 0; i < scene.rakes.size(); ++i) {
+        const DyeRake& rake = scene.rakes[i];
+        const std::optional<ImVec2> a = onScreen(rake.start);
+        const std::optional<ImVec2> b = onScreen(rake.end);
+        if (!a || !b) continue;
+        HandleShape shape{.drag = {}, .a = *a, .b = *b, .reach = 5.0f * s, .colour = dyeColor(i)};
+        shape.drag.handle = Handle::Rake;
+        shape.drag.index = i;
+        shape.drag.start = rake.start;
+        handles.push_back(shape);
+    }
     return handles;
+}
+
+bool isRake(ViewportState::Handle handle) {
+    using Handle = ViewportState::Handle;
+    return handle == Handle::Rake || handle == Handle::RakeStart || handle == Handle::RakeEnd;
+}
+
+bool sameHandle(const ViewportState::Drag& a, const ViewportState::Drag& b) {
+    return a.handle == b.handle && a.index == b.index && a.axis == b.axis;
+}
+
+const char* handleHint(const ViewportState::Drag& drag) {
+    using Handle = ViewportState::Handle;
+    switch (drag.handle) {
+    case Handle::Slice: return "Drag to move the slice";
+    case Handle::Direction: return "Drag to turn the axis";
+    case Handle::Rake: return "Dye rake: drag to move it across the view; Delete removes it";
+    case Handle::RakeStart:
+    case Handle::RakeEnd: return "Dye rake: drag its end across the view; Delete removes the rake";
+    case Handle::Element: break;
+    }
+    if (!drag.axis) return "";
+    return drag.axis->x != 0.0 ? "Drag along x" : drag.axis->y != 0.0 ? "Drag along y" : "Drag along z";
 }
 
 // Applies the mouse to what it holds.
 void applyDrag(const ViewportState::Drag& drag, const Ray& ray, Scene& scene, double arrow, ViewportResult& result) {
     using Handle = ViewportState::Handle;
     if (drag.handle == Handle::Direction) {
-        if (drag.element >= scene.elements.size()) return;
-        SceneElement& element = scene.elements[drag.element];
+        if (drag.index >= scene.elements.size()) return;
+        SceneElement& element = scene.elements[drag.index];
         Direction* direction = elementDirection(element);
         const std::optional<Vec3> anchor = anchorPoint(element);
         if (direction == nullptr || !anchor) return;
@@ -301,8 +347,19 @@ void applyDrag(const ViewportState::Drag& drag, const Ray& ray, Scene& scene, do
         slice.position = dot(p, sliceNormal(slice.axis));
         slice.position = slicePosition(slice, scene.view.box);
         result.sliceMoved = true;
-    } else if (drag.element < scene.elements.size()) {
-        moveTo(scene.elements[drag.element], p);
+    } else if (isRake(drag.handle)) {
+        if (drag.index >= scene.rakes.size()) return;
+        DyeRake& rake = scene.rakes[drag.index];
+        if (drag.handle != Handle::RakeEnd) {
+            const Vec3 moved = p - rake.start;
+            rake.start = p;
+            if (drag.handle == Handle::Rake) rake.end += moved;
+        } else {
+            rake.end = p;
+        }
+        result.rakeEdited = true;
+    } else if (drag.index < scene.elements.size()) {
+        moveTo(scene.elements[drag.index], p);
         result.edited = true;
     }
 }
@@ -358,7 +415,9 @@ void setStandardView(ViewSettings& view, StandardView which, double aspect) {
 
 ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowModel& model, const ViewportContent& content,
                             ViewportState& state) {
-    ViewportResult result{.position = pos, .size = size};
+    ViewportResult result;
+    result.position = pos;
+    result.size = size;
     const float s = uiScale();
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
@@ -386,18 +445,14 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
 
     // The marker, and otherwise the handle, under the mouse.
     std::optional<std::size_t> under;
-    const auto findMarker = [&] {
-        under.reset();
-        float nearest = k_pickRadius * s;
-        for (std::size_t i = 0; hovered && i < scene.elements.size(); ++i) {
-            const std::optional<Vec3> anchor = anchorPoint(scene.elements[i]);
-            const std::optional<ImVec2> at = anchor ? onScreen(*anchor) : std::nullopt;
-            if (!at || distance(*at, io.MousePos) >= nearest) continue;
-            nearest = distance(*at, io.MousePos);
-            under = i;
-        }
-    };
-    findMarker();
+    float nearest = k_pickRadius * s;
+    for (std::size_t i = 0; hovered && i < scene.elements.size(); ++i) {
+        const std::optional<Vec3> anchor = anchorPoint(scene.elements[i]);
+        const std::optional<ImVec2> at = anchor ? onScreen(*anchor) : std::nullopt;
+        if (!at || distance(*at, io.MousePos) >= nearest) continue;
+        nearest = distance(*at, io.MousePos);
+        under = i;
+    }
     std::vector<HandleShape> handles;
     if (content.controls) handles = collectHandles(scene, content.selected, arrow, onScreen);
     std::optional<std::size_t> handle;
@@ -410,13 +465,13 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
         state.drag.reset();
         if (under) {
             const Vec3 at = *anchorPoint(scene.elements[*under]);
-            state.drag = {.handle = ViewportState::Handle::Element, .element = *under, .axis = std::nullopt, .start = at,
+            state.drag = {.handle = ViewportState::Handle::Element, .index = *under, .axis = std::nullopt, .start = at,
                           .grabbed = onViewPlane(camera, ray, at)};
         } else if (handle) {
-            state.drag = handles[*handle].drag;
-            if (state.drag->axis) {
-                state.drag->grabbed = state.drag->start + *state.drag->axis * alongAxis(ray, state.drag->start, *state.drag->axis).value_or(0.0);
-            }
+            ViewportState::Drag drag = handles[*handle].drag;
+            drag.grabbed = drag.axis ? drag.start + *drag.axis * alongAxis(ray, drag.start, *drag.axis).value_or(0.0)
+                                     : onViewPlane(camera, ray, drag.start);
+            state.drag = drag;
         }
     }
     if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
@@ -425,7 +480,7 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
             state.drag->moved = state.drag->moved || far;
             if (state.drag->moved) {
                 applyDrag(*state.drag, ray, scene, arrow, result);
-                if (state.drag->handle != ViewportState::Handle::Slice) result.element = state.drag->element;
+                if (result.edited) result.element = state.drag->index;
             }
         } else {
             const bool pan = ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle) || io.KeyShift;
@@ -460,12 +515,29 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
         dl->AddText(*positions[i] + ImVec2(11.0f * s, 5.0f * s), selected ? k_selectedColor : k_labelColor, std::format("#{}", i + 1).c_str());
     }
 
+    for (std::size_t i = 0; i < scene.rakes.size(); ++i) {
+        const DyeRake& rake = scene.rakes[i];
+        const std::optional<ImVec2> a = onScreen(rake.start);
+        const std::optional<ImVec2> b = onScreen(rake.end);
+        if (a && b) dl->AddLine(*a, *b, fadeColor(dyeColor(i), 0.7f), 1.6f * s);
+        for (const Vec3 e : emitterPositions(rake)) {
+            if (const auto at = onScreen(e)) dl->AddCircleFilled(*at, 2.6f * s, dyeColor(i));
+        }
+    }
+
     // The handles, where they are now that the mouse has moved them.
     if (content.controls) {
         for (const HandleShape& h : collectHandles(scene, content.selected, arrow, onScreen)) {
-            const bool held = state.drag && state.drag->moved && state.drag->handle == h.drag.handle && state.drag->axis == h.drag.axis;
-            const bool lit = held || (!state.drag && handle && handles[*handle].drag.handle == h.drag.handle && handles[*handle].drag.axis == h.drag.axis);
+            const bool lit = state.drag ? state.drag->moved && sameHandle(*state.drag, h.drag) : handle && sameHandle(handles[*handle].drag, h.drag);
             const ImU32 colour = lit ? k_selectedColor : fadeColor(h.colour, 0.85f);
+            if (h.drag.handle == ViewportState::Handle::Rake) {
+                if (lit) dl->AddLine(h.a, h.b, colour, 4.0f * s);
+                continue;
+            }
+            if (isRake(h.drag.handle)) {
+                dl->AddCircle(h.a, 6.0f * s, colour, 0, (lit ? 3.0f : 1.8f) * s);
+                continue;
+            }
             if (h.drag.handle == ViewportState::Handle::Direction) {
                 dl->AddCircle(h.a, 7.0f * s, colour, 0, 2.0f * s);
                 continue;
@@ -499,11 +571,8 @@ ViewportResult drawViewport(ImVec2 pos, ImVec2 size, Scene& scene, const FlowMod
     if (hovered && !ImGui::IsAnyItemActive()) {
         if (handle) {
             const ViewportState::Drag& h = handles[*handle].drag;
-            ImGui::SetTooltip("%s", h.handle == ViewportState::Handle::Slice       ? "Drag to move the slice"
-                                    : h.handle == ViewportState::Handle::Direction ? "Drag to turn the axis"
-                                    : h.axis->x != 0.0                             ? "Drag along x"
-                                    : h.axis->y != 0.0                             ? "Drag along y"
-                                                                                   : "Drag along z");
+            ImGui::SetTooltip("%s", handleHint(h));
+            if (isRake(h.handle) && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) result.removeRake = h.index;
         } else if (under) {
             ImGui::SetTooltip("#%zu  %s\n%s", *under + 1, kindName(kindOf(scene.elements[*under])), describe(scene.elements[*under]).c_str());
         } else if (scene.view.showStagnationPoints) {
