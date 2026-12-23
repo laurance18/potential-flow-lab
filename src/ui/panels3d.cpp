@@ -340,6 +340,8 @@ void drawViewMenu(Scene& scene, const MenuState& state, MenuActions& actions) {
     if (ImGui::MenuItem("Top (x, y)")) setStandardView(view, StandardView::Top, state.aspect);
     ImGui::Separator();
 
+    if (ImGui::MenuItem("Parameter sweep...", nullptr, false, !scene.elements.empty())) actions.sweep = true;
+    ImGui::SetItemTooltip("Move one parameter through a range: watch the flow follow, or plot the lift, drag and pressure against it.");
     if (ImGui::BeginMenu("Region shown")) {
         const auto limits = [&](const char* name, double& low, double& high) {
             ImGui::PushID(name);
@@ -451,6 +453,15 @@ MenuActions drawMenuBar(Scene& scene, const MenuState& state) {
         ImGui::Separator();
         if (ImGui::MenuItem("Export image (PNG)...")) actions.exportImage = true;
         ImGui::SetItemTooltip("Save the 3D view as it is shown now, without the view buttons.");
+        const auto data = [](const char* label, bool available, bool& action, const char* help) {
+            if (ImGui::MenuItem(label, nullptr, false, available)) action = true;
+            ImGui::SetItemTooltip("%s", help);
+        };
+        data("Export field data (CSV)...", state.hasFlow, actions.exportField, "The velocity and Cp on a grid of points across the region shown.");
+        data("Export slice (CSV)...", state.hasFlow && scene.view.slice.show, actions.exportSlice, "The velocity and Cp on the slice (View → Slice).");
+        data("Export streamlines (CSV)...", state.hasLines, actions.exportLines, "The points of every streamline, with the speed and Cp.");
+        data("Export surfaces (CSV)...", state.hasSurfaces, actions.exportSurface, "Points on every body with their speed and Cp, and the ΔCp of every panel of the wings.");
+        data("Export wing loads (CSV)...", state.hasWingLoads, actions.exportWingLoads, "The lift along the span of every wing, with its C_L, C_Di and C_m.");
         ImGui::Separator();
         if (ImGui::MenuItem("Clear All", nullptr, false, !scene.elements.empty() || !scene.rakes.empty())) actions.clearAll = true;
         ImGui::Separator();

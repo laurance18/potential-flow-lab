@@ -6,6 +6,8 @@ add_library(pfl_core3d STATIC
     vortex_lattice.hpp vortex_lattice.cpp
     flow_field.hpp flow_field.cpp
     slice.hpp slice.cpp
+    parameters.hpp parameters.cpp
+    sweep.hpp sweep.cpp
     camera.hpp camera.cpp
     scene.hpp scene.cpp
     streamlines.hpp streamlines.cpp

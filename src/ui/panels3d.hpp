@@ -21,6 +21,10 @@ struct MenuState {
     bool canUndo = false;
     bool canRedo = false;
     bool canReloadShaders = false;
+    bool hasFlow = false;  // something to export ...
+    bool hasLines = false;
+    bool hasSurfaces = false;
+    bool hasWingLoads = false;
     double aspect = 1.4; // of the view, for the standard views
     std::string notice;  // at the right end of the bar
 };
@@ -31,6 +35,11 @@ struct MenuActions {
     bool save = false;
     bool saveAs = false;
     bool exportImage = false;
+    bool exportField = false;
+    bool exportSlice = false;
+    bool exportLines = false;
+    bool exportSurface = false;
+    bool exportWingLoads = false;
     bool new2dWindow = false;
     bool startScreen = false;
     bool quit = false;
@@ -39,6 +48,7 @@ struct MenuActions {
     bool clearAll = false;
     bool viewChanged = false; // a setting in scene.view was edited (not the camera or the slice)
     bool sliceChanged = false;
+    bool sweep = false; // open the parameter sweep
     bool helpGuide = false;
     bool helpAbout = false;
     bool reloadShaders = false;

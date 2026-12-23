@@ -521,7 +521,7 @@ length and frame rate:
 PotentialFlowLab.exe examples\lifting_cylinder.json --export-video lifting_cylinder.mp4 --video-seconds 10
 ```
 
-A 3D scene has `--export-image` only.
+A 3D scene has the same options except `--export-video`; `--export-surface` writes its bodies and wings.
 
 ## 3D flows
 
@@ -635,10 +635,31 @@ What the model leaves out:
 View → **Region shown** sets the limits of the box. Streamlines, bodies and particles are worked out
 inside it.
 
+### Parameter sweeps
+
+**View → Parameter sweep...** takes one parameter of one element from one value to another, for example the
+incidence of a wing from −4° to 12°.
+
+- **Play** moves it in the view, once or back and forth, and the flow follows. Stopping leaves it where it is.
+- **Calculate** works out the flow at each of **Steps** values, without changing the scene, and plots the result: the lift
+  C_L, the induced drag C_Di, the drag polar (C_Di against C_L), the pitching moment, the side force or the span
+  efficiency of every wing, or the highest speed, lowest Cp and length of every body.
+- **Export CSV...** saves all of these, and the stagnation points, at each step.
+
 ### Files
 
 3D scenes are JSON files too, with their own format name. **File → Export image (PNG)...** saves the
-view as shown, without the buttons. The 3D mode does not yet have thick wings or panel bodies, CSV export, recordings or the physics checks window.
+view as shown, without the buttons. The File menu also exports the numbers as CSV:
+
+| Export | Rows |
+|---|---|
+| Field data | The velocity, speed and Cp on a grid, 61 points along the longest side of the region |
+| Slice | The same on the slice shown |
+| Streamlines | Every point of every streamline, with its speed and Cp |
+| Surfaces | Points on the bodies with their speed and Cp, and the ΔCp of each panel of the wings |
+| Wing loads | c_l, the chord and the circulation along the span, with C_L, C_Di, C_m and e of the wing |
+
+The 3D mode does not yet have thick wings or panel bodies, recordings or the physics checks window.
 
 ## Verifying the physics
 

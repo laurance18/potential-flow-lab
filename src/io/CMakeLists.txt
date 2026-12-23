@@ -45,6 +45,7 @@ add_library(pfl_io STATIC
     scene_io.hpp scene_io.cpp
     examples.hpp examples.cpp
     scene3d_io.hpp scene3d_io.cpp
+    data_export3d.hpp data_export3d.cpp
     airfoil_io.hpp airfoil_io.cpp
     data_export.hpp data_export.cpp
     verification_checks.hpp verification_checks.cpp

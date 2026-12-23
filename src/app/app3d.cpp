@@ -9,6 +9,8 @@
 #include "core3d/particles.hpp"
 #include "core3d/scene.hpp"
 #include "core3d/streamlines.hpp"
+#include "io/data_export.hpp"
+#include "io/data_export3d.hpp"
 #include "io/scene3d_io.hpp"
 #include "render/scene3d_renderer.hpp"
 #include "render/shader_sources.hpp"
@@ -16,6 +18,7 @@
 #include "ui/panels3d.hpp"
 #include "ui/status_bar.hpp"
 #include "ui/style.hpp"
+#include "ui/sweep_window3d.hpp"
 #include "ui/toolbar.hpp"
 #include "ui/viewport3d.hpp"
 
@@ -75,6 +78,7 @@ constexpr unsigned k_sliceAlpha = 215;      // so that what is behind it shows f
 constexpr double k_sliceFastShare = 0.005;  // of the slice that may be faster than the end of its Cp scale
 constexpr double k_loadingShare = 0.95;     // of the wings' area whose ΔCp fits on the colour scale
 
+constexpr int k_exportNodes = 61; // of the field export, along the longest side of the box
 constexpr int k_captureDelayFrames = 3; // so no menu or dialog is in a saved picture
 constexpr int k_batchWarmupFrames = 6;  // so the layout has settled
 constexpr double k_noticeSeconds = 6.0;
@@ -133,6 +137,11 @@ private:
     void exportImage();
     bool writeImage(const std::filesystem::path& path, std::string& error) const;
     void captureIfDue();
+    std::filesystem::path suggestedExportPath(const char* suffix) const;
+    // Asks for a file and writes what `text` returns to it.
+    template <typename Text>
+    void exportCsv(const char* suffix, const Text& text);
+    void notify(std::string notice);
     void runBatchStep();
 
     // Per-frame work.
@@ -188,6 +197,7 @@ private:
     ImVec2 m_viewPos{0.0f, 0.0f};
     bool m_fitCamera = false; // show the whole region once the size of the view is known
     HelpWindow m_help;
+    SweepWindow m_sweep;
     std::string m_notice;
     double m_noticeUntil = 0.0;
     DiscardingAction m_pendingAction = DiscardingAction::None;
@@ -215,8 +225,8 @@ App3D::~App3D() {
 }
 
 bool App3D::init() {
-    if (m_commandLine.exportField || m_commandLine.exportLines || m_commandLine.exportSurface || m_commandLine.exportVideo) {
-        showErrorMessage(m_window, "Command line", "3D scenes can only be exported with --export-image.");
+    if (m_commandLine.exportVideo) {
+        showErrorMessage(m_window, "Command line", "3D scenes cannot be exported with --export-video yet.");
         return false;
     }
     std::string error;
@@ -257,11 +267,18 @@ void App3D::frame(double dt) {
     const bool capturing = m_imagePath || m_commandLine.batch();
     if (!m_appWindow.beginUi(capturing)) return;
 
+    // A playing sweep moves its parameter before anything is drawn.
+    if (m_sweep.advance(m_scene, dt)) sceneEdited();
+
     // --- UI -------------------------------------------------------------------------------
     const double aspect = m_viewSize.y > 0.0f ? static_cast<double>(m_viewSize.x) / m_viewSize.y : 1.4;
     const MenuState menuState{.canUndo = m_history.canUndo() || m_uncommitted,
                               .canRedo = m_history.canRedo() && !m_uncommitted,
                               .canReloadShaders = shaderHotReloadAvailable(),
+                              .hasFlow = m_referenceSpeed > 0.0,
+                              .hasLines = !m_streamlines.empty(),
+                              .hasSurfaces = !m_bodies.empty() || !m_model.wingLoads.empty(),
+                              .hasWingLoads = !m_model.wingLoads.empty(),
                               .aspect = aspect,
                               .notice = glfwGetTime() < m_noticeUntil ? m_notice : std::string()};
     const MenuActions actions = drawMenuBar(m_scene, menuState);
@@ -324,6 +341,7 @@ void App3D::frame(double dt) {
     }
 
     handleMenu(actions);
+    if (m_sweep.draw(m_scene, m_selected)) exportCsv("_sweep.csv", [this] { return sweepCsv(m_sweep.samples()); });
     m_help.draw();
     if (m_confirmDiscard) {
         openDiscardChangesDialog();
@@ -362,6 +380,11 @@ void App3D::handleMenu(const MenuActions& actions) {
     }
     if (actions.save || actions.saveAs) saveScene(actions.saveAs);
     if (actions.exportImage) exportImage();
+    if (actions.exportField) exportCsv("_field.csv", [this] { return fieldCsv(m_model, m_scene.view.box, k_exportNodes); });
+    if (actions.exportSlice) exportCsv("_slice.csv", [this] { return sliceCsv(m_model, m_slice); });
+    if (actions.exportLines) exportCsv("_lines.csv", [this] { return linesCsv(m_model, m_streamlines); });
+    if (actions.exportSurface) exportCsv("_surface.csv", [this] { return surfaceCsv(m_model, m_bodies); });
+    if (actions.exportWingLoads) exportCsv("_wing_loads.csv", [this] { return wingLoadsCsv(m_model.wingLoads); });
     if (actions.undo) undo();
     if (actions.redo) redo();
     if (actions.clearAll) {
@@ -377,6 +400,7 @@ void App3D::handleMenu(const MenuActions& actions) {
         updateTitle();
     }
     if (actions.sliceChanged) sliceEdited();
+    if (actions.sweep) m_sweep.open();
     if (actions.helpGuide) m_help.openGuide("3D flows");
     if (actions.helpAbout) m_help.openAbout();
     if (actions.reloadShaders) {
@@ -464,6 +488,7 @@ void App3D::setScene(Scene scene, std::filesystem::path path, const Example3D* e
     m_selected.reset();
     m_reveal.reset();
     m_dye.clear();
+    m_sweep.reset();
     m_history.reset(snapshot());
     m_uncommitted = false;
     m_flowDirty = true;
@@ -546,19 +571,21 @@ void App3D::sceneEdited() {
 
 // Edits go into the undo history once they are finished, so a whole drag is one step.
 void App3D::commitEdit() {
-    if (!m_uncommitted || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
+    if (!m_uncommitted || m_sweep.playing() || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
     m_history.commit(snapshot());
     m_uncommitted = false;
 }
 
 void App3D::undo() {
     if (ImGui::IsAnyItemActive()) return; // let go of the drag first
+    m_sweep.stop(); // it would set its parameter again
     if (std::optional<Snapshot> previous = m_history.undo(snapshot())) show(std::move(*previous));
     m_uncommitted = false;
 }
 
 void App3D::redo() {
     if (ImGui::IsAnyItemActive()) return;
+    m_sweep.stop();
     if (std::optional<Snapshot> next = m_history.redo(snapshot())) show(std::move(*next));
     m_uncommitted = false;
 }
@@ -585,9 +612,27 @@ void App3D::onCloseRequested() {
     request(DiscardingAction::Quit);
 }
 
-void App3D::exportImage() {
+std::filesystem::path App3D::suggestedExportPath(const char* suffix) const {
     const std::filesystem::path name = !m_path.empty() ? m_path : m_example != nullptr ? std::filesystem::path(m_example->file) : std::filesystem::path("flow3d");
-    m_imagePath = showSavePngDialog(m_window, std::filesystem::path(name).replace_extension(".png"));
+    return name.parent_path() / std::filesystem::path(name.stem()).concat(suffix);
+}
+
+template <typename Text>
+void App3D::exportCsv(const char* suffix, const Text& text) {
+    const std::optional<std::filesystem::path> path = showSaveCsvDialog(m_window, suggestedExportPath(suffix));
+    if (!path) return;
+    std::string error;
+    if (writeTextFile(*path, text(), error)) notify("Saved " + path->filename().string());
+    else showErrorMessage(m_window, "Could not export the data", error);
+}
+
+void App3D::notify(std::string notice) {
+    m_notice = std::move(notice);
+    m_noticeUntil = glfwGetTime() + k_noticeSeconds;
+}
+
+void App3D::exportImage() {
+    m_imagePath = showSavePngDialog(m_window, suggestedExportPath(".png"));
     m_captureDelay = k_captureDelayFrames;
 }
 
@@ -602,8 +647,7 @@ void App3D::captureIfDue() {
     if (!m_imagePath || --m_captureDelay > 0) return;
     std::string error;
     if (writeImage(*m_imagePath, error)) {
-        m_notice = "Saved " + m_imagePath->filename().string();
-        m_noticeUntil = glfwGetTime() + k_noticeSeconds;
+        notify("Saved " + m_imagePath->filename().string());
     } else {
         showErrorMessage(m_window, "Could not export image", error);
     }
@@ -612,11 +656,19 @@ void App3D::captureIfDue() {
 
 void App3D::runBatchStep() {
     if (!m_commandLine.batch() || ++m_batchFrames != k_batchWarmupFrames) return;
-    std::string error;
-    if (!writeImage(*m_commandLine.exportImage, error)) {
-        logMessage("Could not export the image to " + m_commandLine.exportImage->string() + ": " + error);
+    const auto run = [this](const std::optional<std::filesystem::path>& path, const char* what, const auto& write) {
+        std::string error;
+        if (!path || write(*path, error)) return;
+        logMessage(std::string("Could not export ") + what + " to " + path->string() + ": " + error);
         m_exitCode = 1;
-    }
+    };
+    const auto text = [](const auto& csv) {
+        return [&csv](const std::filesystem::path& path, std::string& error) { return writeTextFile(path, csv(), error); };
+    };
+    run(m_commandLine.exportImage, "the image", [this](const std::filesystem::path& path, std::string& error) { return writeImage(path, error); });
+    run(m_commandLine.exportField, "field data", text([this] { return fieldCsv(m_model, m_scene.view.box, k_exportNodes); }));
+    run(m_commandLine.exportLines, "lines", text([this] { return linesCsv(m_model, m_streamlines); }));
+    run(m_commandLine.exportSurface, "surfaces", text([this] { return surfaceCsv(m_model, m_bodies); }));
     m_quitConfirmed = true;
     glfwSetWindowShouldClose(m_window, GLFW_TRUE);
 }
