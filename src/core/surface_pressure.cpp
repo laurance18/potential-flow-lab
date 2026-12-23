@@ -602,7 +602,7 @@ StreamlineSet dividingStreamlines(const FlowField& field, Vec2 point, std::vecto
 
 std::vector<BodySurface> findBodySurfaces(const FlowModel& model, const Rect& view, const SurfaceSettings& settings) {
     std::vector<BodySurface> bodies;
-    if (!(model.freeStreamSpeed > 0.0)) return bodies;
+    if (!(model.pressureReference() > 0.0)) return bodies;
     const FlowField& field = model.field;
     for (std::size_t i = 0; i < field.panelBodies.size(); ++i) bodies.push_back(panelSurface(model, i));
     const std::optional<Rect> region = bodyRegion(field, model.freeStreamSpeed);

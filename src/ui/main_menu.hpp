@@ -5,7 +5,7 @@
 // Clear All, Quit (and Reload shaders in Debug builds). Edit: Undo (Ctrl+Z) and Redo (Ctrl+Y or
 // Ctrl+Shift+Z) of element and dye-rake edits (core/history.hpp). Examples: the built-in example scenes
 // (io/examples.hpp), each loaded with one click. Elements: see elements_menu.hpp. View: the
-// Parameters panel, reset the view and the plot settings that are saved with the scene (streamline
+// Parameters panel, free vortices (core/vortex_motion.hpp), reset the view and the plot settings that are saved with the scene (streamline
 // density, arrows, wall images, equipotentials, |V| or Cp background, surface pressure, stagnation
 // points, particles), edited in place. Verify: the physics checks (verification_window.hpp), F5.
 // Help: the user guide (F1), the sign conventions, the keyboard shortcuts and About (help_window.hpp).
@@ -50,6 +50,7 @@ struct MainMenuActions {
     bool stopRecording = false;
     bool toggleParameterPanel = false;
     bool togglePerformance = false;
+    bool toggleFreeVortices = false;
     bool verify = false; // open the physics checks
     bool helpGuide = false; // Help menu: open the user guide (F1), ...
     bool helpConventions = false;

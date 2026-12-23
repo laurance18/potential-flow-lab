@@ -806,6 +806,8 @@ void HelpWindow::drawShortcuts() {
     };
     static constexpr std::pair<const char*, const char*> k_windows[] = {
         {"Ctrl+P", "Parameters panel (live sliders and the sweep)"},
+        {"Ctrl+M", "Free vortices on or off"},
+        {"Space", "Play or pause the free vortices"},
         {"Ctrl+Shift+F", "Performance stats (frame rate, GPU load) in the menu bar"},
         {"F5", "Physics checks"},
         {"F1", "This user guide; Esc closes a help window"},

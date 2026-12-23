@@ -12,6 +12,7 @@ add_library(pfl_core STATIC
     vortex_sheet.hpp vortex_sheet.cpp
     scene.hpp scene.cpp
     history.hpp history.cpp
+    vortex_motion.hpp vortex_motion.cpp
     streamline.hpp streamline.cpp
     surface_pressure.hpp surface_pressure.cpp
     parameters.hpp parameters.cpp

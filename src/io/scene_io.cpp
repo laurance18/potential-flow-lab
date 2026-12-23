@@ -36,7 +36,9 @@ json elementToJson(const SceneElement& element) {
                 return {{"type", "source"}, {"strength", e.strength}, {"x", e.position.x}, {"y", e.position.y}};
             },
             [](const Vortex& e) -> json {
-                return {{"type", "vortex"}, {"circulation", e.circulation}, {"x", e.position.x}, {"y", e.position.y}};
+                json j = {{"type", "vortex"}, {"circulation", e.circulation}, {"x", e.position.x}, {"y", e.position.y}};
+                if (e.pinned) j["pinned"] = true;
+                return j;
             },
             [](const Doublet& e) -> json {
                 return {{"type", "doublet"},  {"strength", e.strength},          {"x", e.position.x},
@@ -97,7 +99,7 @@ SceneElement elementFromJson(const json& j) {
     const auto point = [&num] { return Vec2{num("x"), num("y")}; };
     if (type == "uniform") return UniformFlow{.speed = num("speed"), .angle = num("alpha_deg") / k_degrees};
     if (type == "source") return SourceSink{.strength = num("strength"), .position = point()};
-    if (type == "vortex") return Vortex{.circulation = num("circulation"), .position = point()};
+    if (type == "vortex") return Vortex{.circulation = num("circulation"), .position = point(), .pinned = j.value("pinned", false)};
     if (type == "doublet") {
         return Doublet{.strength = num("strength"), .position = point(), .angle = num("beta_deg") / k_degrees};
     }
@@ -216,6 +218,19 @@ DyeRake rakeFromJson(const json& j) {
     return r;
 }
 
+json motionToJson(const MotionSettings& m) {
+    return {{"free_vortices", m.freeVortices}, {"paths", m.showPaths}, {"speed", m.speed}};
+}
+
+MotionSettings motionFromJson(const json& j) {
+    MotionSettings m;
+    m.freeVortices = j.value("free_vortices", m.freeVortices);
+    m.showPaths = j.value("paths", m.showPaths);
+    m.speed = j.value("speed", m.speed);
+    if (!std::isfinite(m.speed) || m.speed <= 0.0) throw std::runtime_error("motion: speed must be positive");
+    return m;
+}
+
 std::optional<std::string> plotError(const PlotSettings& p) {
     const bool finite = std::isfinite(p.view.min.x) && std::isfinite(p.view.max.x) && std::isfinite(p.view.min.y) &&
                         std::isfinite(p.view.max.y) && std::isfinite(p.arrowSpacingPx);
@@ -239,6 +254,7 @@ std::string sceneToJson(const Scene& scene) {
         for (const DyeRake& r : scene.rakes) rakes.push_back(rakeToJson(r));
         doc["dye_rakes"] = rakes;
     }
+    if (scene.motion != MotionSettings{}) doc["motion"] = motionToJson(scene.motion);
     doc["plot"] = plotToJson(scene.plot);
     return doc.dump(2);
 }
@@ -289,6 +305,7 @@ SceneLoadResult sceneFromJson(std::string_view text) {
                 }
             }
         }
+        if (doc.contains("motion")) scene.motion = motionFromJson(doc.at("motion"));
         if (doc.contains("plot")) scene.plot = plotFromJson(doc.at("plot"));
         if (auto error = plotError(scene.plot)) throw std::runtime_error("plot settings: " + *error);
     } catch (const std::exception& e) {

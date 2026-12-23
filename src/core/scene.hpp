@@ -75,11 +75,31 @@ struct PlotSettings {
     bool particleTrails = true;
 };
 
+// Free vortices (core/vortex_motion.hpp): when on, the 2D mode lets them drift with the flow.
+struct MotionSettings {
+    bool freeVortices = false;
+    bool showPaths = true; // draw where they have been
+    double speed = 1.0;    // of the animation, relative to the pace the program chooses
+
+    friend bool operator==(const MotionSettings&, const MotionSettings&) = default;
+};
+
 struct Scene {
     std::vector<SceneElement> elements;
     std::vector<DyeRake> rakes; // flow visualization only; they do not change the flow
     PlotSettings plot;
+    MotionSettings motion;
 };
+
+// A vortex that is not pinned.
+bool isFreeVortex(const SceneElement& element);
+
+// Why the vortices of this scene cannot move, or nullopt if they can. They move among uniform flows,
+// sources, sinks, walls and other vortices.
+std::optional<std::string> motionObstacle(const Scene& scene);
+
+// The scene's vortices are free and nothing keeps them from moving, so the flow is unsteady.
+bool vorticesMove(const Scene& scene);
 
 struct FlowModel {
     FlowField field;                  // what is evaluated: flows (uniform ones constrained) + images
@@ -89,7 +109,12 @@ struct FlowModel {
     std::vector<SymmetryWall> walls;
     bool imagesExact = true;
     Vec2 freeStream;                  // sum of the constrained uniform flows
-    double freeStreamSpeed = 0.0;     // |freeStream|; the Cp reference
+    double freeStreamSpeed = 0.0;     // |freeStream|
+    bool steady = true;               // false while vortices move (vorticesMove())
+
+    // The reference speed of Cp = 1 - |V|^2 / V_inf^2, or 0 if there is no Cp: without a free stream,
+    // and in an unsteady flow, where Bernoulli's equation has a d(phi)/dt term that this leaves out.
+    double pressureReference() const { return steady ? freeStreamSpeed : 0.0; }
 };
 
 // Panel bodies and thin airfoils are solved against the rest of the flow (images included) unless

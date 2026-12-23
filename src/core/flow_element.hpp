@@ -45,6 +45,7 @@ struct SourceSink {
 struct Vortex {
     double circulation = 1.0; // Gamma; > 0 clockwise
     Vec2 position;
+    bool pinned = false; // stays in place when the scene's vortices are free (core/vortex_motion.hpp)
 
     friend bool operator==(const Vortex&, const Vortex&) = default;
 };

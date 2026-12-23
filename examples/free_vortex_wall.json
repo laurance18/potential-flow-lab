@@ -1,0 +1,10 @@
+{
+  "format": "pfl-scene",
+  "version": 1,
+  "elements": [
+    {"type": "wall", "x": 0, "y": 0, "angle_deg": 0},
+    {"type": "vortex", "circulation": 6.283185307179586, "x": 3, "y": 1}
+  ],
+  "motion": {"free_vortices": true, "paths": true, "speed": 1.0},
+  "plot": {"x_min": -4, "x_max": 4, "y_min": -1.5, "y_max": 3.5, "streamline_density": 24, "arrows": true, "arrow_spacing_px": 110, "show_images": true, "stagnation_points": false, "particles": true, "particle_trails": true}
+}

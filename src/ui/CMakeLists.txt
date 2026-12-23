@@ -11,6 +11,7 @@ add_library(pfl_ui STATIC
     menu_status.hpp menu_status.cpp
     elements_menu.hpp elements_menu.cpp
     toolbar.hpp toolbar.cpp
+    motion_bar.hpp motion_bar.cpp
     parameter_dialog.hpp parameter_dialog.cpp
     plot_view.hpp plot_view.cpp
     status_bar.hpp status_bar.cpp

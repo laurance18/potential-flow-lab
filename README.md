@@ -53,6 +53,9 @@ other in a second window.
   streaks that the flow carries away (streaklines; in steady flow they trace the streamlines and
   the pulse spacing shows the speed). Rakes can be moved, turned and edited, and are saved with
   the scene.
+- **Free vortices** (View → Free vortices, Ctrl+M): the point vortices drift with the flow of everything
+  else, with Play, Pause and Reset, their paths drawn, and any of them pinned. Two circle each other or
+  travel together, one slides along a wall, and three can spiral into one point (see the examples).
 - **Parameters** panel (View → Parameters, Ctrl+P): a live slider for every element parameter;
   the flow follows as you drag. A **sweep** steps one parameter through a range: Play animates it,
   Export CSV writes the stagnation points and each body's lift, drag, c_l, c_d and lowest Cp at

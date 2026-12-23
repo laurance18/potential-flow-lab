@@ -200,6 +200,8 @@ void drawFields(SceneElement& element, const Scene& scene) {
     } else if (auto* vortex = std::get_if<Vortex>(&element)) {
         inputValue("Circulation Γ", vortex->circulation, "> 0 clockwise, < 0 counter-clockwise");
         inputPoint(vortex->position, "vortex");
+        ImGui::Checkbox("Pinned", &vortex->pinned);
+        ImGui::SetItemTooltip("Stays in place when View → Free vortices lets the others drift with the flow.");
         note("Γ > 0 turns clockwise, Γ < 0 counter-clockwise (Anderson's convention). V_θ = −Γ / (2π r).");
     } else if (auto* doublet = std::get_if<Doublet>(&element)) {
         inputValue("Strength μ", doublet->strength, "μ = κ / 2π, as in F = μ e^(iβ) / (z − z₀)");
@@ -265,7 +267,11 @@ std::optional<ElementEdit> ParameterDialog::draw(const Scene& scene) {
     const std::string title = (m_index ? std::format("Edit #{}  {}", *m_index + 1, kind) : std::format("Add {}", kind)) +
                               k_popupId;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
+    if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        m_open = false;
+        return std::nullopt;
+    }
+    m_open = true;
 
     std::optional<ElementEdit> result;
     drawFields(m_pending, scene);
@@ -296,11 +302,15 @@ std::optional<ElementEdit> ParameterDialog::draw(const Scene& scene) {
     ImGui::BeginDisabled(error.has_value());
     if (ImGui::Button("Apply", buttonSize)) {
         result = edit;
+        m_open = false;
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", buttonSize) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Cancel", buttonSize) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        m_open = false;
+        ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
     return result;
 }

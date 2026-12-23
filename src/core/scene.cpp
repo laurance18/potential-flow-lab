@@ -130,7 +130,9 @@ std::string describe(const SceneElement& element) {
                 return std::format("Λ = {:.4g} at {}{}", e.strength, formatPoint(e.position),
                                    e.strength < 0.0 ? " (sink)" : "");
             },
-            [](const Vortex& e) { return std::format("Γ = {:.4g} at {}", e.circulation, formatPoint(e.position)); },
+            [](const Vortex& e) {
+                return std::format("Γ = {:.4g} at {}{}", e.circulation, formatPoint(e.position), e.pinned ? ", pinned" : "");
+            },
             [](const Doublet& e) {
                 return std::format("μ = {:.4g} at {}, β = {:.4g}°", e.strength, formatPoint(e.position),
                                    e.angle * k_degrees);
@@ -181,8 +183,27 @@ SceneElement movedTo(SceneElement element, Vec2 position) {
     return element;
 }
 
+bool isFreeVortex(const SceneElement& element) {
+    const auto* vortex = std::get_if<Vortex>(&element);
+    return vortex != nullptr && !vortex->pinned;
+}
+
+std::optional<std::string> motionObstacle(const Scene& scene) {
+    for (std::size_t i = 0; i < scene.elements.size(); ++i) {
+        const ElementKind kind = kindOf(scene.elements[i]);
+        if (kind != ElementKind::Doublet && kind != ElementKind::Sector && !isPanelKind(kind)) continue;
+        return std::format("Vortices can only move among uniform flows, sources, sinks and walls, not with #{} ({}).", i + 1,
+                           kindName(kind));
+    }
+    if (std::ranges::none_of(scene.elements, isFreeVortex)) return "There is no vortex that is free to move.";
+    return std::nullopt;
+}
+
+bool vorticesMove(const Scene& scene) { return scene.motion.freeVortices && !motionObstacle(scene); }
+
 FlowModel buildFlowModel(const Scene& scene, bool solvePanels) {
     FlowModel model;
+    model.steady = !vorticesMove(scene);
     std::vector<FlowElement> flows;
     std::vector<PanelBody> bodies;
     std::vector<std::size_t> bodyElements;

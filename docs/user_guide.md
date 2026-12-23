@@ -241,6 +241,52 @@ hold the animation still. Resizing the window stops the recording, and the video
 MP4 export uses Windows Media Foundation. Windows "N" editions do not include it unless the
 Media Feature Pack is installed; there, record a GIF instead.
 
+## Free vortices
+
+In a real fluid a vortex is carried along by the flow around it. **View → Free vortices** (Ctrl+M)
+lets the point vortices of the scene do that: each one drifts with the velocity that everything else
+gives it, the other vortices, uniform flows, sources, sinks and wall images, but not its own. It is
+off at start, and then every vortex stays where you put it.
+
+A bar under the plot controls the motion:
+
+- **Play / Pause** (Space). Streamlines, particles and dye follow the vortices; Pause holds all of
+  them still.
+- **Reset** puts the vortices back where they started. Those starting positions are also what
+  **Save** writes, wherever the vortices are at the time.
+- **t** is the time in the units of the flow. **Speed** sets the pace of the animation, not the flow.
+- **Paths** draws where each vortex has been, with a dot at its start.
+
+Tick **Pinned** in a vortex's dialog to keep that one in place; it is drawn with a pin. Circulations and
+the other elements can be changed on the way, and the motion goes on. Dragging a vortex or adding an
+element makes the arrangement on the screen the new start; Undo brings the old one back.
+
+What to expect (all but the last are in the **Examples** menu):
+
+| Vortices | Motion |
+|---|---|
+| Two | They never get closer or farther apart: they turn about their centre of vorticity once in 4π²d²/(Γ₁ + Γ₂) |
+| Two with Γ₂ = −Γ₁ | They travel side by side in a straight line at Γ/2πd |
+| One at height a above a wall | It moves along the wall at Γ/4πa, carried by its image |
+| Three | They can **collide**: with Γ₁Γ₂ + Γ₂Γ₃ + Γ₃Γ₁ = 0 and Γ₁Γ₂l₁₂² + Γ₂Γ₃l₂₃² + Γ₃Γ₁l₃₁² = 0 the triangle keeps its shape and shrinks to a point in a finite time, or, as its mirror image, grows for ever |
+| One near a sink | It spirals in, or goes straight in if nothing else moves the fluid |
+
+When vortices meet, or reach a sink, the motion stops there and the bar says which ones and where:
+the point-vortex equations have no answer to what comes next. The collision of three needs exact
+positions, so moving one of them a little makes them miss.
+
+Vortices do not attract each other as galaxies do. The flow gives a vortex its velocity, not its
+acceleration, which is why two alone only circle.
+
+Limits: the vortices move among uniform flows, sources, sinks and walls. With a doublet, a sector flow, a
+source-panel body or a vortex-sheet airfoil in the scene they stay, and the bar says why. While they
+are free the flow is unsteady, so there is no Cp and no surface pressure: Cp = 1 − |V|²/V∞² is
+Bernoulli's equation for a steady flow. The streamlines are those of the moment, and particles and dye do
+not follow them exactly.
+
+A recording made with **Start from fresh particles and dye** also starts the vortices from the
+beginning and plays them.
+
 ## Symmetry walls
 
 A symmetry wall is an infinite straight line that the flow cannot cross. The program enforces it
