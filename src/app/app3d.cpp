@@ -805,11 +805,13 @@ void App3D::updateDye(double dt) {
         if (counts != m_dyeEmitters) m_dye.detach();
         m_dyeEmitters = std::move(counts);
 
-        m_dye.settings() = {.bounds = m_scene.view.box, .maxAge = k_dyeLifetime, .releaseInterval = k_dyeReleaseInterval, .maxStepLength = diagonal / 300.0};
+        m_dye.settings() = {.bounds = m_scene.view.box, .maxAge = k_dyeLifetime, .releaseInterval = k_dyeReleaseInterval, .maxStepLength = diagonal / 300.0, .maxSubsteps = 48};
         const double guard = diagonal / 400.0;
+        const double longest = diagonal / 300.0;
         m_dye.step(
             dt, emitters, [&field, timeScale](Vec3 p) { return field.velocity(p) * timeScale; },
-            [&field, guard](Vec3 p) { return field.inDomain(p) && field.singularDistance(p) >= guard; });
+            [&field, guard](Vec3 p) { return field.inDomain(p) && field.singularDistance(p) >= guard; },
+            [&field, longest](Vec3 p) { return std::min({longest, field.wingStep(p), 0.1 * field.singularDistance(p)}); });
         const DyeLook look{.radius = k_dyeRadius * diagonal, .pulse = k_dyePulse, .maxAge = k_dyeLifetime, .widestGap = k_dyeGap * diagonal};
         for (const DyeStreak& streak : m_dye.streaks()) {
             const auto colour = static_cast<Color>(dyeColor(streak.colour));

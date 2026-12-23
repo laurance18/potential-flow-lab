@@ -98,7 +98,13 @@ public:
     // while they are attached). `velocity` is any callable Vec -> Vec and `isValid` any callable
     // Vec -> bool; an emitter at an invalid position releases nothing.
     template <typename VelocityFn, typename ValidFn>
-    void step(double dt, std::span<const Emitter> emitters, const VelocityFn& velocity, const ValidFn& isValid);
+    void step(double dt, std::span<const Emitter> emitters, const VelocityFn& velocity, const ValidFn& isValid) {
+        step(dt, emitters, velocity, isValid, [this](Vec) { return m_settings.maxStepLength; });
+    }
+    // The same with the longest sub-step from each place, any callable Vec -> double, for a flow that turns
+    // more sharply in some places.
+    template <typename VelocityFn, typename ValidFn, typename StepFn>
+    void step(double dt, std::span<const Emitter> emitters, const VelocityFn& velocity, const ValidFn& isValid, const StepFn& maxStep);
 
     // Stops feeding every streak; the next step starts new ones.
     void detach() {
@@ -132,14 +138,14 @@ using DyeSystem = BasicDyeSystem<Vec2, Rect>;
 inline constexpr std::size_t k_dyeGrain = 128; // dye points per range of the parallel loop
 
 template <typename Vec, typename Bounds>
-template <typename VelocityFn, typename ValidFn>
+template <typename VelocityFn, typename ValidFn, typename StepFn>
 void BasicDyeSystem<Vec, Bounds>::step(double dt, std::span<const Emitter> emitters, const VelocityFn& velocity,
-                                       const ValidFn& isValid) {
+                                       const ValidFn& isValid, const StepFn& maxStep) {
     const Settings& s = m_settings;
     // Advects p by `time`; false if it has to die.
     const auto move = [&](Point& p, double time) {
         bool resolved = true;
-        if (time > 0.0) advect(p.pos, time, velocity, s.maxStepLength, s.maxSubsteps, &resolved);
+        if (time > 0.0) advect(p.pos, time, velocity, maxStep(p.pos), s.maxSubsteps, &resolved);
         return resolved && s.bounds.contains(p.pos) && p.age <= s.maxAge && isValid(p.pos); // no bounds contain a NaN
     };
 
