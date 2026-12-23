@@ -33,7 +33,7 @@ void drawExamplesMenu(MainMenuActions& actions) {
     ImGui::EndMenu();
 }
 
-void drawViewMenu(PlotSettings& plot, const MainMenuState& state, MainMenuActions& actions) {
+void drawViewMenu(const Scene& scene, PlotSettings& plot, const MainMenuState& state, MainMenuActions& actions) {
     if (!ImGui::BeginMenu("View")) return;
     if (ImGui::MenuItem("Parameters", "Ctrl+P", state.parameterPanel)) actions.toggleParameterPanel = true;
     ImGui::SetItemTooltip("A panel with a live slider for every element parameter, and the parameter sweep\n"
@@ -42,6 +42,10 @@ void drawViewMenu(PlotSettings& plot, const MainMenuState& state, MainMenuAction
         actions.togglePerformance = true;
     }
     ImGui::SetItemTooltip("Frame rate, frame time and GPU load at the right end of the menu bar.");
+    // Not while recording: its bar changes the size of the plot, which has to stay the same in a video.
+    if (ImGui::MenuItem("Free vortices", "Ctrl+M", scene.motion.freeVortices, !state.recording)) actions.toggleFreeVortices = true;
+    ImGui::SetItemTooltip("Let the vortices drift with the flow, as they do in a real fluid: a bar under the plot\n"
+                          "plays, pauses and resets their motion. A vortex can be pinned in its dialog.");
     if (ImGui::MenuItem("Reset view")) actions.resetView = true;
     ImGui::SetItemTooltip("Show the default region -4 < x < 4, -2.5 < y < 2.5.\n"
                           "Scroll to zoom and drag to pan the plot.");
@@ -72,7 +76,7 @@ void drawViewMenu(PlotSettings& plot, const MainMenuState& state, MainMenuAction
     ImGui::SetItemTooltip("Filled bands under the streamlines:\n"
                           "|V| from 0 to twice the typical speed in the view, or\n"
                           "Cp = 1 - |V|²/V∞² (Bernoulli, free stream as reference): red above and blue below\n"
-                          "the free-stream pressure. Cp needs a uniform flow.");
+                          "the free-stream pressure. Cp needs a uniform flow, and vortices that stay in place.");
     actions.plotChanged |= ImGui::Checkbox("Surface pressure", &plot.showSurfacePressure);
     ImGui::SetItemTooltip("Find the bodies (closed or half-bodies bounded by dividing streamlines), colour their\n"
                           "surfaces by Cp with pressure arrows, and open the panel with Cp along the surface\n"
@@ -128,6 +132,7 @@ MainMenuActions drawMainMenu(const Scene& scene, PlotSettings& plot, const MainM
     if (canReloadShaders && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, route)) actions.reloadShaders = true;
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, route)) actions.toggleParameterPanel = true;
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F, route)) actions.togglePerformance = true;
+    if (!state.recording && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_M, route)) actions.toggleFreeVortices = true;
     if (ImGui::Shortcut(ImGuiKey_F5, route)) actions.verify = true;
     if (ImGui::Shortcut(ImGuiKey_F1, route)) actions.helpGuide = true;
     // Not while a dialog or menu is open; a text field being edited takes Ctrl+Z for itself.
@@ -185,7 +190,7 @@ MainMenuActions drawMainMenu(const Scene& scene, PlotSettings& plot, const MainM
         drawEditMenu(state, actions);
         drawExamplesMenu(actions);
         actions.elements = drawElementsMenu(scene);
-        drawViewMenu(plot, state, actions);
+        drawViewMenu(scene, plot, state, actions);
         drawVerifyMenu(actions);
         drawHelpMenu(actions);
         if (drawMenuStatus({.performance = state.performance, .recording = state.recording, .notice = state.notice})) actions.stopRecording = true;

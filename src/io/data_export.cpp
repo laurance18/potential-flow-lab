@@ -49,9 +49,8 @@ std::string fieldCsv(const FlowModel& model, const Rect& bounds, int columns, in
             const Vec2 v = defined ? field.velocity(p) : Vec2{nan, nan};
             const Complex f = defined ? field.complexPotential(p) : Complex{nan, nan};
             const double speed = length(v);
-            const double cp = model.freeStreamSpeed > 0.0
-                                  ? 1.0 - (speed * speed) / (model.freeStreamSpeed * model.freeStreamSpeed)
-                                  : nan;
+            const double reference = model.pressureReference();
+            const double cp = reference > 0.0 ? 1.0 - (speed * speed) / (reference * reference) : nan;
             for (const double value : {p.x, p.y, v.x, v.y, speed, f.real(), f.imag(), cp}) {
                 appendNumber(out, value);
                 out += ',';

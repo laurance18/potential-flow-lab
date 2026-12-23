@@ -12,6 +12,7 @@
 #include "core/streamline.hpp"
 #include "core/surface_pressure.hpp"
 #include "core/sweep.hpp"
+#include "core/vortex_motion.hpp"
 #include "io/airfoil_io.hpp"
 #include "io/data_export.hpp"
 #include "io/examples.hpp"
@@ -24,6 +25,7 @@
 #include "render/trail_renderer.hpp"
 #include "ui/help_window.hpp"
 #include "ui/main_menu.hpp"
+#include "ui/motion_bar.hpp"
 #include "ui/parameter_dialog.hpp"
 #include "ui/parameter_panel.hpp"
 #include "ui/plot_view.hpp"
@@ -180,6 +182,15 @@ private:
     void updateTitle();
     void onCloseRequested();
 
+    // Free vortices.
+    void advanceVortices(double dt);
+    void resetVortices();
+    void toggleFreeVortices();
+    void handleMotionBar(const MotionBarAction& action);
+    MotionBarState motionBarState() const;
+    // Paused on the way: the vortices, the particles and the dye all hold still.
+    bool motionPaused() const { return vorticesMove(m_scene) && m_motion.started() && !m_motionPlaying; }
+
     // Exports.
     std::filesystem::path suggestedExportPath(const char* suffix) const;
     void exportImage();
@@ -221,9 +232,14 @@ private:
     std::unique_ptr<ParticleRenderer> m_particleRenderer;
     std::unique_ptr<TrailRenderer> m_trailRenderer;
 
-    // The scene and what is derived from it.
+    // The scene and what is derived from it. While vortices move, m_scene has them where they are now;
+    // m_motion knows where they started, which is what is saved and what undo compares.
     Scene m_scene;
+    VortexMotion m_motion;
+    bool m_motionPlaying = false;
     FlowModel m_model;
+    std::optional<FlowField> m_sampledField; // m_model.field with its vortex patches sampled over the view
+    const FlowField& drawField() const { return m_sampledField ? *m_sampledField : m_model.field; }
     std::vector<std::string> m_warnings;
     std::filesystem::path m_path;
     const ExampleScene* m_example = nullptr; // the built-in example shown, until the scene is saved
@@ -279,6 +295,7 @@ private:
     // Tracer particles.
     ParticleSystem m_particles{k_particleCount};
     double m_referenceSpeed = 0.0;
+    double m_animationSpeed = 0.0; // the reference speed that sets the pace, see animationTimeScale()
     std::optional<Rect> m_particleView;
     bool m_respawnParticles = true;
 
@@ -391,7 +408,8 @@ void App::frame(double dt) {
     // --- UI -------------------------------------------------------------------------------
     m_appWindow.beginUi(m_imageCapture || m_commandLine.batch());
 
-    // A playing sweep moves its parameter before anything is drawn.
+    // Free vortices, and then a playing sweep's parameter, move before anything is drawn.
+    advanceVortices(dt);
     if (std::optional<ElementEdit> swept = m_parameterPanel.advance(m_scene, dt)) {
         m_scene = applyEdit(std::move(m_scene), *swept);
         sceneEdited(true);
@@ -413,7 +431,8 @@ void App::frame(double dt) {
     const ImVec2 workSize = viewport->WorkSize;
     const float statusHeight = statusBarHeight();
     const float toolWidth = toolbarWidth();
-    const float bodyHeight = std::max(workSize.y - statusHeight, 1.0f);
+    const float motionHeight = m_scene.motion.freeVortices ? motionBarHeight() : 0.0f;
+    const float bodyHeight = std::max(workSize.y - statusHeight - motionHeight, 1.0f);
 
     const ToolbarAction tool = drawToolbar(workPos, ImVec2(toolWidth, bodyHeight),
                                            {.clickToPlace = m_clickToPlace,
@@ -442,7 +461,9 @@ void App::frame(double dt) {
                       .dividingLines = m_dividingLines,
                       .dye = {.streaks = m_dye.streaks(),
                               .maxAge = k_dyeLifetime,
-                              .pulseLength = static_cast<int>(std::lround(k_dyePulseSeconds / k_dyeReleaseInterval))}};
+                              .pulseLength = static_cast<int>(std::lround(k_dyePulseSeconds / k_dyeReleaseInterval))},
+                      .vortexPaths = {}};
+    if (m_scene.motion.freeVortices && m_scene.motion.showPaths) layers.vortexPaths = m_motion.paths();
     if (particlesVisible() && m_trailRenderer->texture() != 0) {
         layers.particles.texture = static_cast<ImTextureID>(m_trailRenderer->texture());
         layers.particles.beginBlend = premultipliedBlend;
@@ -520,7 +541,11 @@ void App::frame(double dt) {
         m_pendingAction = DiscardingAction::None;
     }
 
-    drawStatusBar(ImVec2(workPos.x, workPos.y + bodyHeight), ImVec2(workSize.x, statusHeight), statusInfo());
+    if (motionHeight > 0.0f) {
+        handleMotionBar(drawMotionBar(ImVec2(workPos.x, workPos.y + bodyHeight), ImVec2(workSize.x, motionHeight),
+                                      m_scene.motion, motionBarState()));
+    }
+    drawStatusBar(ImVec2(workPos.x, workPos.y + bodyHeight + motionHeight), ImVec2(workSize.x, statusHeight), statusInfo());
     commitEdit();
     ImGui::Render();
 
@@ -565,6 +590,7 @@ void App::handleMenu(const MainMenuActions& actions) {
         m_showParameters = !m_showParameters;
         if (!m_showParameters && !m_recording) m_parameterPanel.stop();
     }
+    if (actions.toggleFreeVortices) toggleFreeVortices();
     if (actions.togglePerformance) m_showPerformance = !m_showPerformance;
     if (actions.verify) m_verification.open();
     if (actions.helpGuide) m_help.openGuide();
@@ -583,6 +609,7 @@ void App::handleMenu(const MainMenuActions& actions) {
     if (elements.edit) m_dialog.openEdit(*elements.edit, m_scene.elements[*elements.edit]);
     if (elements.remove) {
         m_scene.elements.erase(m_scene.elements.begin() + static_cast<std::ptrdiff_t>(*elements.remove));
+        m_motion.erased(*elements.remove);
         sceneEdited();
     }
     if ((actions.clearAll || elements.removeAll) && !m_scene.elements.empty()) {
@@ -658,7 +685,7 @@ void App::saveScene(bool askForPath) {
         path = *chosen;
     }
     std::string error;
-    if (!saveSceneFile(m_scene, path, error)) {
+    if (!saveSceneFile(m_motion.startOf(m_scene), path, error)) {
         showErrorMessage(m_window, "Could not save scene", error);
         return;
     }
@@ -688,6 +715,8 @@ void App::setScene(Scene scene, std::filesystem::path path, const ExampleScene* 
     m_example = example;
     m_sceneName = std::move(name);
     m_dirty = false;
+    m_motion.begin(m_scene);
+    m_motionPlaying = false;
     m_plotView.setView(m_scene.plot.view);
     m_dye.clear();
     m_dividingPoints.clear();
@@ -701,12 +730,15 @@ void App::setScene(Scene scene, std::filesystem::path path, const ExampleScene* 
 void App::sceneEdited(bool live) {
     m_dirty = true;
     m_uncommitted = true;
+    m_motion.edited(m_scene);
+    m_animationSpeed = 0.0; // measured again in the new flow
     rebuildModel(live);
     updateTitle();
 }
 
 void App::rebuildModel(bool live) {
     m_model = buildFlowModel(m_scene);
+    m_sampledField.reset();
     m_warnings = sceneWarnings(m_scene, m_model);
     m_streamlinesDirty = true;
     if (live) return;
@@ -754,21 +786,21 @@ bool App::editInProgress() const { return gestureActive() || m_parameterPanel.pl
 // Edits go into the undo history once they are finished, so a whole gesture is one step.
 void App::commitEdit() {
     if (!m_uncommitted || editInProgress()) return;
-    m_history.commit(snapshotOf(m_scene));
+    m_history.commit(snapshotOf(m_motion.startOf(m_scene)));
     m_uncommitted = false;
 }
 
 void App::undo() {
     if (gestureActive()) return; // let go of the drag first
     m_parameterPanel.stop(); // a playing sweep would set its parameter again
-    if (std::optional<SceneSnapshot> previous = m_history.undo(snapshotOf(m_scene))) showSnapshot(std::move(*previous));
+    if (std::optional<SceneSnapshot> previous = m_history.undo(snapshotOf(m_motion.startOf(m_scene)))) showSnapshot(std::move(*previous));
     m_uncommitted = false;
 }
 
 void App::redo() {
     if (gestureActive()) return;
     m_parameterPanel.stop();
-    if (std::optional<SceneSnapshot> next = m_history.redo(snapshotOf(m_scene))) showSnapshot(std::move(*next));
+    if (std::optional<SceneSnapshot> next = m_history.redo(snapshotOf(m_motion.startOf(m_scene)))) showSnapshot(std::move(*next));
     m_uncommitted = false;
 }
 
@@ -781,10 +813,70 @@ void App::showSnapshot(SceneSnapshot snapshot) {
             if (snapshot.rakes[i].emitters != m_scene.rakes[i].emitters) m_dye.detach();
         }
     }
+    // Undoing a change to the rakes leaves moving vortices on their way.
+    const bool sameElements = snapshot.elements == m_motion.startOf(m_scene).elements;
+    if (sameElements) snapshot.elements = m_scene.elements;
     restore(m_scene, std::move(snapshot));
+    if (!sameElements) {
+        m_motion.begin(m_scene);
+        m_animationSpeed = 0.0;
+    }
     m_dirty = true;
     rebuildModel();
     updateTitle();
+}
+
+// Moves the free vortices on by one frame. They wait while one of the elements is held or edited in the
+// dialog, which would otherwise put it back to where it was when that began.
+void App::advanceVortices(double dt) {
+    if (!vorticesMove(m_scene)) m_motionPlaying = false;
+    if (!m_motionPlaying || dt <= 0.0 || m_plot.elementHeld || m_dialog.isOpen()) return;
+    m_motion.advance(m_scene, dt * animationTimeScale(m_plot.limits));
+    if (m_motion.collision()) m_motionPlaying = false;
+    rebuildModel(true);
+    updateStreamlines(); // now rather than after the UI, so that the lines are drawn around the vortices, not behind them
+}
+
+void App::resetVortices() {
+    m_motion.reset(m_scene);
+    m_motionPlaying = false;
+    m_animationSpeed = 0.0;
+    m_dye.clear();
+    rebuildModel();
+}
+
+void App::toggleFreeVortices() {
+    m_scene.motion.freeVortices = !m_scene.motion.freeVortices;
+    resetVortices();
+    m_dirty = true;
+    updateTitle();
+}
+
+void App::handleMotionBar(const MotionBarAction& action) {
+    if (action.togglePlay) m_motionPlaying = !m_motionPlaying;
+    if (action.reset) resetVortices();
+    if (action.settingsChanged) {
+        m_dirty = true;
+        updateTitle();
+    }
+}
+
+MotionBarState App::motionBarState() const {
+    MotionBarState state{.playing = m_motionPlaying,
+                         .time = m_motion.time(),
+                         .obstacle = motionObstacle(m_scene),
+                         .collision = std::nullopt};
+    if (const std::optional<VortexCollision>& collision = m_motion.collision()) {
+        std::string who;
+        for (std::size_t i = 0; i < collision->elements.size(); ++i) {
+            if (i > 0) who += i + 1 == collision->elements.size() ? " and " : ", ";
+            who += std::format("#{}", collision->elements[i] + 1);
+        }
+        // Rounded first, so that a point next to an axis does not read -0 or 1e-7.
+        const auto tidy = [](double x) { return std::round(x * 1e3) / 1e3 + 0.0; };
+        state.collision = std::format("{} met at ({:.4g}, {:.4g}).", who, tidy(collision->position.x), tidy(collision->position.y));
+    }
+    return state;
 }
 
 void App::updateTitle() {
@@ -809,7 +901,17 @@ void App::updateStreamlines() {
         return;
     }
 
-    m_referenceSpeed = typicalSpeed(m_model.field, view);
+    if (m_model.field.patches) m_sampledField = m_model.field.sampled(view.expanded(k_streamlineMargin));
+    const FlowField& field = drawField();
+    m_referenceSpeed = typicalSpeed(field, view);
+    if (!m_motion.started() || !(m_animationSpeed > 0.0)) {
+        m_animationSpeed = m_referenceSpeed;
+        if (vorticesMove(m_scene)) {
+            for (const SceneElement& e : m_scene.elements) {
+                if (isFreeVortex(e)) m_animationSpeed = std::max(m_animationSpeed, length(m_model.field.velocity(*anchorPoint(e))));
+            }
+        }
+    }
     const double separation = view.size().y / std::max(m_scene.plot.streamlineDensity, 1);
     const bool keepLines = !m_freshStreamlines && std::abs(separation - m_streamlineSeparation) <= 1e-9 * separation;
     const std::vector<StreamlineSeed> lineSeeds = keepLines ? std::move(m_streamlines.seeds) : std::vector<StreamlineSeed>{};
@@ -830,16 +932,16 @@ void App::updateStreamlines() {
         settings.separation = separation;
         settings.singularRadius = k_singularRadiusPx * worldPerPixel;
         settings.arrowSpacing = m_scene.plot.arrowSpacingPx * uiScale() * worldPerPixel;
-        m_streamlines = computeStreamlines(m_model.field, settings, lineSeeds);
+        m_streamlines = computeStreamlines(field, settings, lineSeeds);
 
         if (m_scene.plot.showEquipotentials) {
             // Same spacing as the streamlines, so where the speed is typical the two families form
             // roughly square cells (a flow net).
             settings.orthogonal = true;
             settings.arrowSpacing = 0.0;
-            m_equipotentials = computeStreamlines(m_model.field, settings, equipotentialSeeds);
+            m_equipotentials = computeStreamlines(field, settings, equipotentialSeeds);
         }
-        const double freeStream = m_model.freeStreamSpeed;
+        const double freeStream = m_model.pressureReference();
         const PressureScale pressure = freeStream > 0.0 ? pressureScale(m_referenceSpeed, freeStream) : PressureScale{};
         m_lowestCp = pressure.lowest;
         m_contours.quantity = m_scene.plot.background;
@@ -849,7 +951,7 @@ void App::updateStreamlines() {
             const float cell = k_speedCellPx * uiScale();
             const int columns = static_cast<int>(std::ceil(m_plot.pixelSize.x / cell));
             const int rows = static_cast<int>(std::ceil(m_plot.pixelSize.y / cell));
-            m_contours.values = sampleSpeed(m_model.field, view, columns, rows, settings.singularRadius);
+            m_contours.values = sampleSpeed(field, view, columns, rows, settings.singularRadius);
             if (speed) {
                 m_contours.high = k_speedScaleFactor * m_referenceSpeed;
                 m_contours.bands = k_speedBands;
@@ -868,7 +970,7 @@ void App::updateStreamlines() {
             }
         }
         if (m_scene.plot.showStagnationPoints && m_referenceSpeed > 0.0) {
-            m_stagnationPoints = findStagnationPoints(m_model.field, view, m_referenceSpeed);
+            m_stagnationPoints = findStagnationPoints(field, view, m_referenceSpeed);
         }
     }
     traceDividingStreamlines();
@@ -887,7 +989,7 @@ void App::traceDividingStreamlines() {
     const double pixel = view.size().x / m_plot.pixelSize.x;
     std::vector<Vec2> followed;
     for (const Vec2 point : m_dividingPoints) {
-        const std::optional<Vec2> moved = followStagnationPoint(m_model.field, point, reach, m_referenceSpeed);
+        const std::optional<Vec2> moved = followStagnationPoint(drawField(), point, reach, m_referenceSpeed);
         if (!moved) continue;
         const bool known = std::ranges::any_of(followed, [&](Vec2 q) { return length(q - *moved) < pixel; });
         if (!known) followed.push_back(*moved);
@@ -896,7 +998,7 @@ void App::traceDividingStreamlines() {
 
     const Rect bounds = view.expanded(k_streamlineMargin);
     for (const Vec2 point : m_dividingPoints) {
-        StreamlineSet set = dividingStreamlines(m_model.field, point, m_stagnationPoints, bounds);
+        StreamlineSet set = dividingStreamlines(drawField(), point, m_stagnationPoints, bounds);
         std::ranges::move(set.lines, std::back_inserter(m_dividingLines.lines));
         m_dividingLines.arrows.insert(m_dividingLines.arrows.end(), set.arrows.begin(), set.arrows.end());
     }
@@ -918,14 +1020,15 @@ void App::renderParticles(double dt) {
     settings.maxStepLength = view.size().x / 300.0;
     settings.maxAge = k_particleLifetime * timeScale;
 
-    const FlowField& field = m_model.field;
+    const FlowField& field = drawField();
     const double guard = view.size().x / 150.0;
     const auto valid = [&field, guard](Vec2 p) { return field.inDomain(p) && !field.nearSingularity(p, guard); };
     if (m_respawnParticles) {
         m_particles.respawnAll(valid);
         m_respawnParticles = false;
     }
-    if (timeScale > 0.0) {
+    const bool paused = motionPaused();
+    if (timeScale > 0.0 && !paused) {
         m_particles.step(dt * timeScale, [&field](Vec2 p) { return field.velocity(p); }, valid);
     }
 
@@ -936,18 +1039,19 @@ void App::renderParticles(double dt) {
     particleView.speedScale = static_cast<float>(1.0 / std::max(2.0 * m_referenceSpeed, 1e-12));
     particleView.pointSize = k_pointSize * uiScale();
 
-    m_trailRenderer->begin(m_scene.plot.particleTrails ? k_trailFade : 1.0f);
+    m_trailRenderer->begin(!m_scene.plot.particleTrails ? 1.0f : paused ? 0.0f : k_trailFade);
     m_particleRenderer->draw(particleView);
     m_trailRenderer->end();
 }
 
 void App::updateDye(double dt) {
     if (m_scene.rakes.empty() && m_dye.streaks().empty()) return;
-    const FlowField& field = m_model.field;
+    const FlowField& field = drawField();
     if (field.empty()) {
         m_dye.clear();
         return;
     }
+    if (motionPaused()) return;
     const Rect view = m_plot.limits;
     const double timeScale = animationTimeScale(view);
     if (!(timeScale > 0.0)) return;
@@ -970,8 +1074,12 @@ void App::updateDye(double dt) {
 }
 
 // Animation time runs so that a particle at the typical speed crosses the view in k_crossingSeconds.
+// While vortices move, that speed is the one at the start, so that time runs evenly, or the fastest
+// vortex's if it is higher.
 double App::animationTimeScale(const Rect& view) const {
-    return m_referenceSpeed > 0.0 ? view.size().x / (k_crossingSeconds * m_referenceSpeed) : 0.0;
+    if (!(m_animationSpeed > 0.0)) return 0.0;
+    const double speed = vorticesMove(m_scene) ? m_scene.motion.speed : 1.0;
+    return speed * view.size().x / (k_crossingSeconds * m_animationSpeed);
 }
 
 std::filesystem::path App::suggestedExportPath(const char* suffix) const {
@@ -1028,6 +1136,10 @@ bool App::writeLinesCsv(const std::filesystem::path& path, std::string& error) c
 }
 
 bool App::writeSurfaceCsv(const std::filesystem::path& path, std::string& error) const {
+    if (const char* reason = m_model.noPressureReason(); reason != nullptr && m_model.freeStreamSpeed > 0.0) {
+        error = reason;
+        return false;
+    }
     if (!(m_model.freeStreamSpeed > 0.0)) {
         error = "Surface Cp needs a free stream: add a uniform flow.";
         return false;
@@ -1103,6 +1215,10 @@ void App::requestRecording(const RecordSettings& settings) {
 bool App::advanceRecordingClock(double& dt) {
     const Recording::Tick tick = m_recording->tick(dt);
     if (tick.first && m_recording->settings().restart) {
+        if (vorticesMove(m_scene)) {
+            resetVortices();
+            m_motionPlaying = true;
+        }
         m_respawnParticles = true;
         m_trailRenderer->clear();
         m_dye.clear();
@@ -1156,7 +1272,10 @@ void App::runBatchStep() {
     run(m_commandLine.exportLines, "lines", &App::writeLinesCsv);
     run(m_commandLine.exportSurface, "surface Cp", &App::writeSurfaceCsv);
     m_batchExported = true;
-    if (m_commandLine.exportVideo) m_recording.emplace(exportVideoSettings(m_commandLine), *m_commandLine.exportVideo, 0, true);
+    if (m_commandLine.exportVideo) {
+        m_motionPlaying = vorticesMove(m_scene);
+        m_recording.emplace(exportVideoSettings(m_commandLine), *m_commandLine.exportVideo, 0, true);
+    }
 }
 
 StatusInfo App::statusInfo() const {
@@ -1172,8 +1291,8 @@ StatusInfo App::statusInfo() const {
         if (const SourcePanels* body = field.panelBodyAt(probe.position)) probe.insideBody = body->element + 1;
         if (probe.inDomain) {
             probe.velocity = field.velocity(probe.position);
-            if (m_model.freeStreamSpeed > 0.0) {
-                probe.pressureCoefficient = pressureCoefficient(length(probe.velocity), m_model.freeStreamSpeed);
+            if (const double reference = m_model.pressureReference(); reference > 0.0) {
+                probe.pressureCoefficient = pressureCoefficient(length(probe.velocity), reference);
             }
         }
         info.probe = probe;

@@ -3,9 +3,9 @@
 // An ImPlot plot with labelled axes and equal x/y scales (scroll to zoom, drag to pan). Drawn
 // back to front: the optional |V| or Cp bands, the region outside the flow domain (darkened), the
 // tracer-particle layer (a texture the app renders), the optional equipotential lines, streamlines
-// with direction arrows, the dye streaks, the body surfaces coloured by Cp with pressure arrows, the
-// dye rakes, sector and symmetry walls, one marker per element (wall images faded), the stagnation
-// points and the colour scale.
+// with direction arrows, the dye streaks, the paths of free vortices, the body surfaces coloured by Cp
+// with pressure arrows, the dye rakes, sector and symmetry walls, one marker per element (wall images
+// faded), the stagnation points and the colour scale.
 //
 // Interaction: hovering a marker names the element; double-clicking it asks the caller to edit it,
 // and dragging it moves it (every element but a uniform flow; a wall moves parallel to itself).
@@ -26,6 +26,7 @@
 #include "core/streamline.hpp"
 #include "core/surface_pressure.hpp"
 #include "core/vec2.hpp"
+#include "core/vortex_motion.hpp"
 
 #include <imgui.h>
 
@@ -78,6 +79,7 @@ struct PlotLayers {
     const std::vector<Vec2>& dividingPoints;   // stagnation points showing their dividing streamlines
     const StreamlineSet& dividingLines;        // those streamlines
     DyeLayer dye;
+    std::span<const VortexPath> vortexPaths; // of free vortices; empty when they are switched off
 };
 
 struct ElementMove {
@@ -109,6 +111,7 @@ struct PlotViewResult {
     std::optional<Vec2> dividingAdd;           // a stagnation point clicked to show its dividing streamlines
     std::optional<std::size_t> dividingRemove; // index in PlotLayers::dividingPoints, clicked to hide them
     bool dragging = false;                // an element or a rake is being dragged
+    bool elementHeld = false;             // the mouse button is down on an element, moved yet or not
 };
 
 class PlotView {

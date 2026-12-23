@@ -701,6 +701,10 @@ void HelpWindow::drawConventions() {
              "Circulation Γ. **Γ > 0 turns clockwise** (Anderson's convention), Γ < 0 counter-clockwise. "
              "Tangential velocity V_θ = −Γ/(2πr).",
              "(iΓ/2π) ln ζ", "iΓ / (2π ζ)"},
+            {"Vortex patch",
+             "Circulation Γ of the whole patch, > 0 clockwise, spread evenly over a disc of radius R by N small vortices. "
+             "Outside like a point vortex; inside V_θ = −Γr/(2πR²), and there is no φ.",
+             "(iΓ/2π) ln ζ outside", "iΓ / (2π ζ) outside, iΓ ζ̄ / (2πR²) inside"},
             {"Doublet",
              "Strength μ = κ/2π and axis angle β. With a uniform flow at α, β = α gives the cylinder of radius "
              "a = √(μ/V∞). A negative μ is the same doublet turned by 180°.",
@@ -806,6 +810,8 @@ void HelpWindow::drawShortcuts() {
     };
     static constexpr std::pair<const char*, const char*> k_windows[] = {
         {"Ctrl+P", "Parameters panel (live sliders and the sweep)"},
+        {"Ctrl+M", "Free vortices on or off"},
+        {"Space", "Play or pause the free vortices"},
         {"Ctrl+Shift+F", "Performance stats (frame rate, GPU load) in the menu bar"},
         {"F5", "Physics checks"},
         {"F1", "This user guide; Esc closes a help window"},

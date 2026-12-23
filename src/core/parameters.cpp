@@ -44,6 +44,23 @@ constexpr std::array k_vortex = {
     xOf<Vortex, &Vortex::position>("x coordinate of the vortex"),
     yOf<Vortex, &Vortex::position>("y coordinate of the vortex"),
 };
+constexpr ElementParameter patchVortexCount() {
+    return {"N", "Number of small vortices the patch is made of", ParameterKind::VortexCount,
+            [](const SceneElement& e) { return static_cast<double>(std::get<VortexPatch>(e).count); },
+            [](SceneElement& e, double v) {
+                const double limited = std::isfinite(v) ? std::clamp(v, -1e6, 1e6) : 0.0; // 0: invalid
+                std::get<VortexPatch>(e).count = static_cast<int>(std::lround(limited));
+            }};
+}
+
+constexpr std::array k_vortexPatch = {
+    field<VortexPatch, &VortexPatch::circulation>("Γ", "Circulation of the whole patch: > 0 clockwise, < 0 counter-clockwise",
+                                                  ParameterKind::Strength),
+    field<VortexPatch, &VortexPatch::radius>("R", "Radius of the round patch", ParameterKind::Length),
+    xOf<VortexPatch, &VortexPatch::position>("x coordinate of the patch's centre"),
+    yOf<VortexPatch, &VortexPatch::position>("y coordinate of the patch's centre"),
+    patchVortexCount(),
+};
 constexpr std::array k_doublet = {
     field<Doublet, &Doublet::strength>("μ", "Strength, as in F = μ e^(iβ) / (z − z₀)", ParameterKind::Strength),
     xOf<Doublet, &Doublet::position>("x coordinate of the doublet"),
@@ -121,6 +138,7 @@ std::span<const ElementParameter> elementParameters(ElementKind kind) {
     case ElementKind::Uniform: return k_uniform;
     case ElementKind::SourceSink: return k_source;
     case ElementKind::Vortex: return k_vortex;
+    case ElementKind::VortexPatch: return k_vortexPatch;
     case ElementKind::Doublet: return k_doublet;
     case ElementKind::Sector: return k_sector;
     case ElementKind::Wall: return k_wall;

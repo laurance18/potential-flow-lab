@@ -200,7 +200,26 @@ void drawFields(SceneElement& element, const Scene& scene) {
     } else if (auto* vortex = std::get_if<Vortex>(&element)) {
         inputValue("Circulation Γ", vortex->circulation, "> 0 clockwise, < 0 counter-clockwise");
         inputPoint(vortex->position, "vortex");
+        ImGui::Checkbox("Pinned", &vortex->pinned);
+        ImGui::SetItemTooltip("Stays in place when View → Free vortices lets the others drift with the flow.");
         note("Γ > 0 turns clockwise, Γ < 0 counter-clockwise (Anderson's convention). V_θ = −Γ / (2π r).");
+    } else if (auto* patch = std::get_if<VortexPatch>(&element)) {
+        inputValue("Circulation Γ", patch->circulation, "Of the whole patch: > 0 clockwise, < 0 counter-clockwise");
+        inputValue("Radius R", patch->radius, "Radius of the round patch");
+        inputPoint(patch->position, "patch's centre");
+        ImGui::SetNextItemWidth(150.0f * uiScale());
+        ImGui::InputInt("Vortices N", &patch->count, 50, 200);
+        ImGui::SetItemTooltip("Number of small vortices, Γ/N each (%d to %d). More give a sharper edge and finer arms, and take longer.",
+                              k_minPatchVortices, k_maxPatchVortices);
+        ImGui::Checkbox("Pinned", &patch->pinned);
+        ImGui::SetItemTooltip("Stays as it is when View → Free vortices lets the others drift with the flow.");
+        if (patch->deformed()) {
+            if (ImGui::Button("Make it round again")) patch->shape.clear();
+            ImGui::SetItemTooltip("The patch has been deformed by the flow; this makes it a disc of radius R.");
+        }
+        note("Vorticity spread over a disc. Outside, V_θ = −Γ / (2π r), like a point vortex; inside, the fluid turns like a "
+             "solid body, V_θ = −Γ r / (2π R²). With View → Free vortices on, two patches turning the same way merge if their "
+             "centres are closer than about 3.3 R.");
     } else if (auto* doublet = std::get_if<Doublet>(&element)) {
         inputValue("Strength μ", doublet->strength, "μ = κ / 2π, as in F = μ e^(iβ) / (z − z₀)");
         inputPoint(doublet->position, "doublet");
@@ -265,7 +284,11 @@ std::optional<ElementEdit> ParameterDialog::draw(const Scene& scene) {
     const std::string title = (m_index ? std::format("Edit #{}  {}", *m_index + 1, kind) : std::format("Add {}", kind)) +
                               k_popupId;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
+    if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        m_open = false;
+        return std::nullopt;
+    }
+    m_open = true;
 
     std::optional<ElementEdit> result;
     drawFields(m_pending, scene);
@@ -296,11 +319,15 @@ std::optional<ElementEdit> ParameterDialog::draw(const Scene& scene) {
     ImGui::BeginDisabled(error.has_value());
     if (ImGui::Button("Apply", buttonSize)) {
         result = edit;
+        m_open = false;
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", buttonSize) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Cancel", buttonSize) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        m_open = false;
+        ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
     return result;
 }

@@ -53,6 +53,11 @@ other in a second window.
   streaks that the flow carries away (streaklines; in steady flow they trace the streamlines and
   the pulse spacing shows the speed). Rakes can be moved, turned and edited, and are saved with
   the scene.
+- **Free vortices** (View → Free vortices, Ctrl+M): the point vortices drift with the flow of everything
+  else, with Play, Pause and Reset, their paths drawn, and any of them pinned. Two circle each other or
+  travel together, one slides along a wall, and three can spiral into one point (see the examples).
+- **Vortex patches**: a vortex with a core, made of up to 2,000 small vortices. Two free patches that are close
+  enough wind round each other and merge, like galaxies.
 - **Parameters** panel (View → Parameters, Ctrl+P): a live slider for every element parameter;
   the flow follows as you drag. A **sweep** steps one parameter through a range: Play animates it,
   Export CSV writes the stagnation points and each body's lift, drag, c_l, c_d and lowest Cp at
@@ -84,7 +89,7 @@ other in a second window.
   condition γ(TE) = 0, solved together with the source-panel bodies. The Cp panel plots ΔCp = 2γ/V∞
   along the chord over the thin-airfoil curve, with A₀–A₃, c_l (Kutta–Joukowski and from ΔCp),
   c_m,c/4 and α_L0 beside the theory; sweep α for a c_l–α line in the sweep CSV.
-- **Verify** menu (F5): 61 checks run in front of you. Each compares the program with an exact
+- **Verify** menu (F5): 67 checks run in front of you. Each compares the program with an exact
   result: elementary flows over a whole grid, Laplace's equation, the cylinder and Rankine bodies,
   dividing streamlines, wall and channel images, surface Cp, d'Alembert, Kutta–Joukowski and
   Blasius, the source panel method (exact on a cylinder, converging on an ellipse), thin airfoils (a flat

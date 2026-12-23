@@ -32,6 +32,25 @@ constexpr ExampleScene k_examples[] = {
      "at speed Λ/2h = π/2 far from the source."},
     {"source_sink_vortex.json", "Source, sink and vortex",
      "A source Λ = 2π at (-2, 0), a sink of equal strength at (0, 0) and a clockwise vortex Γ = 2π at (2, 0)."},
+    {"free_vortex_pair.json", "Free vortices: orbiting pair",
+     "Two clockwise vortices Γ = 2π, 2 apart, that drift with each other's flow. Press Play (Space):\n"
+     "they turn about the point between them, once in 4π²d²/(Γ₁ + Γ₂) = 4π, and never get any closer."},
+    {"free_vortex_dipole.json", "Free vortices: travelling pair",
+     "Two vortices Γ = ∓2π, 1 apart, turning opposite ways. Press Play (Space): each carries the other\n"
+     "along, so they travel side by side in a straight line at Γ/2πd = 1."},
+    {"free_vortex_wall.json", "Free vortices: vortex near a wall",
+     "A free clockwise vortex Γ = 2π at height a = 1 above a symmetry wall. Press Play (Space): its image\n"
+     "below the wall carries it along the wall at Γ/4πa = 1/2."},
+    {"free_vortex_collapse.json", "Free vortices: three vortices collide",
+     "Two vortices Γ = 2π and one Γ = −π, placed so that Γ₁Γ₂ + Γ₂Γ₃ + Γ₃Γ₁ = 0 and Γ₁Γ₂l₁₂² + Γ₂Γ₃l₂₃² + Γ₃Γ₁l₃₁² = 0.\n"
+     "Press Play (Space): the triangle keeps its shape, spins and shrinks, and all three meet at the origin at\n"
+     "t = 3√2 = 4.243. Move one of them a little and they miss."},
+    {"free_patches_merge.json", "Free vortices: two patches merge",
+     "Two round vortex patches Γ = 2π of radius R = 0.7, 2.1 = 3R apart: each is 400 small vortices. Press Play\n"
+     "(Space): they wind round each other, throw out spiral arms and merge into one."},
+    {"free_patches_orbit.json", "Free vortices: two patches too far apart to merge",
+     "The same two patches with R = 0.55, 2.2 = 4R apart. Press Play (Space): they only pull each other a little\n"
+     "out of round and go on circling, like two point vortices. Patches merge closer than about 3.3R."},
     {"corner_flow_90deg.json", "Flow in a 90° corner", "Sector flow between walls at 0° and 90° (n = 2)."},
     {"flat_plate_edge.json", "Flow around a flat plate edge",
      "Sector flow with walls at 0° and 360° (n = 1/2):\n"

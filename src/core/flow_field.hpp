@@ -19,13 +19,19 @@
 // are outside the flow domain; an airfoil has no inside, but its leading edge, where the sheet's
 // strength stays finite only by the discretization, counts as a singular point for
 // nearSingularity() (not for singularPoints(), which seeds streamlines around them).
+//
+// The small vortices of the vortex patches (vortex_patch.hpp) come with their wall images in one
+// VortexCloud. They have no singular points, but the fluid inside a patch turns (rotational()): W is not
+// analytic there, and there is no potential.
 #pragma once
 
 #include "core/flow_element.hpp"
 #include "core/panel_method.hpp"
 #include "core/vec2.hpp"
+#include "core/vortex_cloud.hpp"
 #include "core/vortex_sheet.hpp"
 
+#include <memory>
 #include <vector>
 
 namespace pfl {
@@ -35,9 +41,17 @@ struct FlowField {
     std::vector<PeriodicRow> rows;
     std::vector<SourcePanels> panelBodies;
     std::vector<VortexSheet> vortexSheets;
+    std::shared_ptr<const VortexCloud> patches;   // null without vortex patches
+    std::shared_ptr<const CloudGrid> patchSamples; // see sampled()
     double singularRadius = 1e-9;
 
-    bool empty() const { return elements.empty() && rows.empty() && panelBodies.empty() && vortexSheets.empty(); }
+    bool empty() const {
+        return elements.empty() && rows.empty() && panelBodies.empty() && vortexSheets.empty() && !patches;
+    }
+
+    // The same field for drawing: within `bounds`, the velocity of the vortex patches comes from a grid
+    // sampled once, much faster and about 0.1% off. Everything else stays exact.
+    FlowField sampled(const Rect& bounds) const;
 
     Complex complexVelocity(Vec2 p) const;
     Complex complexPotential(Vec2 p) const;
@@ -48,6 +62,8 @@ struct FlowField {
     // The panel body containing p, if any.
     const SourcePanels* panelBodyAt(Vec2 p) const;
     bool nearSingularity(Vec2 p, double radius) const;
+    // True inside a vortex patch.
+    bool rotational(Vec2 p) const { return patches && patches->rotational(p); }
     // True if the straight segment from a to b crosses a vortex sheet (which fluid never does).
     bool crossesSheet(Vec2 a, Vec2 b) const;
 

@@ -2,7 +2,7 @@
 //
 // Cp = 1 - |V|^2 / V_inf^2 (Bernoulli with the free stream as reference). The flow is steady,
 // incompressible and irrotational, so Bernoulli holds between any two points and Cp is defined
-// everywhere, but only when a free stream gives the reference speed (FlowModel::freeStreamSpeed > 0).
+// everywhere, but only when a free stream gives the reference speed (FlowModel::pressureReference() > 0).
 //
 // Bodies. Any streamline can be replaced by a solid wall; the bodies built by superposition are
 // bounded by the dividing streamlines through the stagnation points. findBodySurfaces()

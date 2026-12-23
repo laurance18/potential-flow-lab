@@ -101,7 +101,8 @@ std::optional<RecordSettings> RecordDialog::draw(ImVec2 plotPixels) {
     ImGui::Spacing();
     ImGui::Checkbox("Start from fresh particles and dye", &r.restart);
     ImGui::SetItemTooltip("Respawn the tracer particles and clear the dye streaks when the recording starts,\n"
-                          "so that the video shows the dye leaving the rakes.");
+                          "so that the video shows the dye leaving the rakes. Free vortices start from the\n"
+                          "beginning and play.");
     ImGui::BeginDisabled(m_sweep.empty());
     const std::string sweepLabel = m_sweep.empty() ? std::string("Play the parameter sweep") : "Sweep " + m_sweep;
     ImGui::Checkbox(sweepLabel.c_str(), &r.sweep);

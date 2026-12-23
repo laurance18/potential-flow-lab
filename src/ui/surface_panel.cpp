@@ -400,7 +400,13 @@ std::optional<Vec2> SurfacePanel::draw(ImVec2 pos, ImVec2 size, const std::vecto
     }
     const float s = uiScale();
 
-    if (!(model.freeStreamSpeed > 0.0)) {
+    if (model.steady && model.rotational) {
+        ImGui::TextWrapped("No surface Cp with a vortex patch in the scene: Cp = 1 - |V|²/V∞² needs fluid that does not turn, and "
+                           "the fluid inside a patch does. Use a point vortex instead.");
+    } else if (!model.steady) {
+        ImGui::TextWrapped("No surface Cp while the vortices are free to move: the flow is unsteady, and Cp = 1 - |V|²/V∞² "
+                           "is Bernoulli's equation for a steady one. Switch View → Free vortices off, or pin the vortices.");
+    } else if (!(model.freeStreamSpeed > 0.0)) {
         ImGui::TextWrapped("Surface Cp needs a free stream. Add a uniform flow: Cp = 1 - |V|²/V∞² uses its speed "
                            "as the reference.");
     } else if (bodies.empty() && airfoils.empty()) {
@@ -415,7 +421,7 @@ std::optional<Vec2> SurfacePanel::draw(ImVec2 pos, ImVec2 size, const std::vecto
         }
         if (!airfoils.empty() && !bodies.empty()) ImGui::Spacing();
     }
-    if (model.freeStreamSpeed > 0.0 && !bodies.empty()) {
+    if (model.pressureReference() > 0.0 && !bodies.empty()) {
         const bool anyClosed = std::ranges::any_of(bodies, &BodySurface::closed);
         const bool anyOpen = !std::ranges::all_of(bodies, &BodySurface::closed);
         int axis = anyClosed ? static_cast<int>(m_axis) : 2;

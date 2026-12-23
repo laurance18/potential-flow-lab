@@ -26,6 +26,9 @@ public:
     void openNew(SceneElement element);
     void openEdit(std::size_t index, SceneElement element);
 
+    // Open, or about to open.
+    bool isOpen() const { return m_openRequested || m_open; }
+
     // Draws the dialog while it is open; returns the edit when the user presses Apply.
     std::optional<ElementEdit> draw(const Scene& scene);
 
@@ -35,6 +38,7 @@ private:
     SceneElement m_pending;
     std::optional<std::size_t> m_index;
     bool m_openRequested = false;
+    bool m_open = false; // drawn last frame, and not closed since
 };
 
 } // namespace pfl

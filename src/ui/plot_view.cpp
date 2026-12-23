@@ -296,14 +296,14 @@ void drawContourBands(ImDrawList* dl, const ContourMap& map) {
 }
 
 // Colour scale for the bands in the top-right corner of the plot.
-void drawContourScale(ImDrawList* dl, const ContourMap& map, ImVec2 plotPos, ImVec2 plotSize) {
+void drawContourScale(ImDrawList* dl, const ContourMap& map, const char* noPressure, ImVec2 plotPos, ImVec2 plotSize) {
     if (map.quantity == Background::None) return;
     const float s = uiScale();
     const float font = ImGui::GetFontSize();
     const bool speed = map.quantity == Background::Speed;
     if (map.bands <= 0) {
-        if (speed) return;
-        const char* note = "Cp needs a free stream: add a uniform flow.";
+        if (speed || noPressure == nullptr) return;
+        const char* note = noPressure;
         const ImVec2 textSize = ImGui::CalcTextSize(note);
         const ImVec2 boxMax = plotPos + ImVec2(plotSize.x - 10.0f * s, 10.0f * s + textSize.y + 8.0f * s);
         const ImVec2 boxMin{boxMax.x - textSize.x - 16.0f * s, plotPos.y + 10.0f * s};
@@ -568,6 +568,80 @@ void drawStreamlines(ImDrawList* dl, const StreamlineSet& set, bool arrows, ImU3
     }
 }
 
+// Where the free vortices have been, on a dark casing, fading towards the start, which a dot marks.
+void drawVortexPaths(ImDrawList* dl, std::span<const VortexPath> paths) {
+    const float s = uiScale();
+    const float minGap = 2.0f * s; // the drawn points are at least this far apart
+    constexpr std::size_t k_pieces = 24;
+    std::vector<ImVec2> pixels;
+    for (const VortexPath& path : paths) {
+        if (path.points.size() < 2) continue;
+        pixels.clear();
+        for (const Vec2 p : path.points) {
+            const ImVec2 pixel = toPixels(p);
+            if (!pixels.empty()) {
+                const ImVec2 d = pixel - pixels.back();
+                if (d.x * d.x + d.y * d.y < minGap * minGap) continue;
+            }
+            pixels.push_back(pixel);
+        }
+        pixels.push_back(toPixels(path.points.back())); // up to the vortex itself
+        const ImU32 colour = dyeColor(path.element);
+        dl->AddPolyline(pixels.data(), static_cast<int>(pixels.size()), IM_COL32(20, 22, 30, 150), ImDrawFlags_None, 4.5f * s);
+        const std::size_t segments = pixels.size() - 1;
+        const std::size_t pieces = std::min(k_pieces, segments);
+        for (std::size_t k = 0; k < pieces; ++k) {
+            const std::size_t first = segments * k / pieces;
+            const std::size_t last = segments * (k + 1) / pieces;
+            const float alpha = 0.3f + 0.7f * static_cast<float>(k + 1) / static_cast<float>(pieces);
+            dl->AddPolyline(&pixels[first], static_cast<int>(last - first + 1), fadeColor(colour, alpha), ImDrawFlags_None, 2.2f * s);
+        }
+        dl->AddCircleFilled(pixels.front(), 3.0f * s, fadeColor(colour, 0.7f));
+    }
+}
+
+// The small vortices of a patch, as seen in `image` if there is one.
+void drawPatchVortices(ImDrawList* dl, const VortexPatch& patch, ImU32 colour, const Rect& limits, const Isometry* image = nullptr,
+                       Vec2 offset = {}) {
+    // Smaller than their spacing, so that a round patch reads as dots until it is only a few pixels wide.
+    const double pixelsPerUnit = ImPlot::GetPlotSize().x / limits.size().x;
+    const double spacing = patch.radius * std::sqrt(std::numbers::pi / patch.count) * pixelsPerUnit;
+    const float r = std::clamp(static_cast<float>(0.3 * spacing), 0.8f * uiScale(), 2.2f * uiScale());
+    for (const Vec2 own : patchVortices(patch)) {
+        const Vec2 p = (image != nullptr ? image->apply(own) : own) + offset;
+        if (limits.contains(p)) dl->AddCircleFilled(toPixels(p), r, colour, 8);
+    }
+}
+
+// The images of the patches in the walls; in a channel, every copy in view.
+void drawPatchImages(ImDrawList* dl, const Scene& scene, const VortexCloud& cloud, const Rect& limits) {
+    const ImageGroup& group = cloud.images();
+    for (std::size_t i = 0; i < scene.elements.size(); ++i) {
+        const auto* patch = std::get_if<VortexPatch>(&scene.elements[i]);
+        if (patch == nullptr) continue;
+        const ImU32 colour = fadeColor(dyeColor(i), k_imageAlpha);
+        if (!group.period) {
+            for (const Isometry& image : group.images) drawPatchVortices(dl, *patch, colour, limits, &image);
+            continue;
+        }
+        const Vec2 period = *group.period;
+        const double reach = 0.5 * length(limits.size()) + length(patch->position - limits.center());
+        const int copies = std::min(static_cast<int>(reach / length(period)) + 2, 8);
+        for (int n = -copies; n <= copies; ++n) {
+            if (n != 0) drawPatchVortices(dl, *patch, colour, limits, nullptr, period * n);
+            drawPatchVortices(dl, *patch, colour, limits, &group.images.front(), period * n);
+        }
+    }
+}
+
+// The pin of a pinned vortex or patch.
+void drawPin(ImDrawList* dl, ImVec2 c, float alpha) {
+    const float s = uiScale();
+    const ImVec2 head = c + ImVec2(7.0f * s, -11.0f * s);
+    dl->AddLine(c, head, fadeColor(k_wallColor, alpha), 1.8f * s);
+    dl->AddCircleFilled(head, 3.5f * s, fadeColor(k_wallColor, alpha));
+}
+
 // Marker of one flow element or wall. `alpha` fades wall images.
 void drawMarker(ImDrawList* dl, const SceneElement& element, const Rect& limits, float alpha) {
     const float s = uiScale();
@@ -579,7 +653,15 @@ void drawMarker(ImDrawList* dl, const SceneElement& element, const Rect& limits,
         dl->AddLine({c.x - 0.55f * r, c.y}, {c.x + 0.55f * r, c.y}, ink, 1.6f * s);
         if (source->strength >= 0.0) dl->AddLine({c.x, c.y - 0.55f * r}, {c.x, c.y + 0.55f * r}, ink, 1.6f * s);
     } else if (const auto* vortex = std::get_if<Vortex>(&element)) {
-        drawVortexGlyph(dl, toPixels(vortex->position), 7.0f * s, vortex->circulation >= 0.0, fadeColor(k_vortexColor, alpha));
+        const ImVec2 c = toPixels(vortex->position);
+        drawVortexGlyph(dl, c, 7.0f * s, vortex->circulation >= 0.0, fadeColor(k_vortexColor, alpha));
+        if (vortex->pinned) drawPin(dl, c, alpha);
+    } else if (const auto* patch = std::get_if<VortexPatch>(&element)) {
+        // Its vortices are drawn with the flow; this is its centre, which drags it.
+        const ImVec2 c = toPixels(patch->position);
+        dl->AddCircleFilled(c, 9.0f * s, IM_COL32(20, 22, 30, 170));
+        drawVortexGlyph(dl, c, 6.0f * s, patch->circulation >= 0.0, fadeColor(k_vortexColor, alpha));
+        if (patch->pinned) drawPin(dl, c, alpha);
     } else if (const auto* doublet = std::get_if<Doublet>(&element)) {
         drawDoubletGlyph(dl, toPixels(doublet->position), 5.0f * s, screenDirection(doublet->angle), fadeColor(k_doubletColor, alpha));
     } else if (const auto* sector = std::get_if<SectorFlow>(&element)) {
@@ -655,6 +737,16 @@ float hitDistance(const SceneElement& element, ImVec2 mouse, const Rect& limits,
         for (std::size_t k = 0; k + 1 < line.size(); ++k) {
             const float along = distanceToSegment(mouse, toPixels(line[k]), toPixels(line[k + 1]));
             best = std::min(best, along + 0.4f * k_hitRadiusPx * uiScale()); // the marker wins near it
+        }
+        return best;
+    }
+    if (const auto* patch = std::get_if<VortexPatch>(&element)) {
+        // Grabbed by its centre, or by any of its vortices.
+        const ImVec2 d = toPixels(patch->position) - mouse;
+        float best = std::sqrt(d.x * d.x + d.y * d.y);
+        for (const Vec2 p : patchVortices(*patch)) {
+            const ImVec2 e = toPixels(p) - mouse;
+            best = std::min(best, std::sqrt(e.x * e.x + e.y * e.y) + 0.4f * k_hitRadiusPx * uiScale()); // the marker wins near it
         }
         return best;
     }
@@ -913,7 +1005,12 @@ PlotViewResult PlotView::draw(ImVec2 pos, ImVec2 size, const Scene& scene, const
         drawPanelBodies(dl, model.field);
         drawStreamlines(dl, layers.equipotentials, false, k_equipotentialColor, 1.0f);
         drawStreamlines(dl, layers.streamlines, scene.plot.showArrows);
+        if (model.field.patches && scene.plot.showImages) drawPatchImages(dl, scene, *model.field.patches, result.limits);
+        for (std::size_t i = 0; i < scene.elements.size(); ++i) {
+            if (const auto* patch = std::get_if<VortexPatch>(&scene.elements[i])) drawPatchVortices(dl, *patch, dyeColor(i), result.limits);
+        }
         drawDye(dl, layers.dye);
+        drawVortexPaths(dl, layers.vortexPaths);
         drawDividingStreamlines(dl, layers.dividingLines, scene.plot.showArrows);
         drawVortexSheets(dl, model.field);
         drawSurfaces(dl, layers.surfaces, model.field);
@@ -1124,7 +1221,7 @@ PlotViewResult PlotView::draw(ImVec2 pos, ImVec2 size, const Scene& scene, const
             else stagnationHit.reset();
         }
 
-        drawContourScale(dl, layers.contours, plotPos, result.pixelSize);
+        drawContourScale(dl, layers.contours, model.noPressureReason(), plotPos, result.pixelSize);
 
         if (scene.elements.empty()) {
             const char* hint = "Add flow elements with the toolbar on the left.";
@@ -1202,7 +1299,7 @@ PlotViewResult PlotView::draw(ImVec2 pos, ImVec2 size, const Scene& scene, const
         } else if (stagnationHit) {
             const std::optional<std::size_t> shown = dividingIndex(*stagnationHit);
             ImGui::SetTooltip("Stagnation point (%.4g, %.4g)\nV = 0%s\nClick to %s its dividing streamlines.",
-                              stagnationHit->x, stagnationHit->y, model.freeStreamSpeed > 0.0 ? ", Cp = 1" : "",
+                              stagnationHit->x, stagnationHit->y, model.pressureReference() > 0.0 ? ", Cp = 1" : "",
                               shown ? "hide" : "show");
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             dl->AddCircle(toPixels(*stagnationHit), 11.0f * uiScale(), k_highlightColor, 0, 1.5f * uiScale());
@@ -1215,6 +1312,7 @@ PlotViewResult PlotView::draw(ImVec2 pos, ImVec2 size, const Scene& scene, const
         } else if (sheetHit) {
             ImGui::SetTooltip("%s", sheetText(*sheetHit).c_str());
         }
+        result.elementHeld = m_grab && m_grab->target == Target::Element;
         m_grabbableHovered = draggable || rakeHit.has_value() || stagnationHit.has_value();
 
         ImPlot::PopPlotClipRect();

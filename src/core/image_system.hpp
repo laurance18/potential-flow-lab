@@ -53,6 +53,33 @@ struct ImageSystem {
     bool exact = true;               // false if the series of images had to be truncated
 };
 
+// The same walls as motions of the plane, for a whole set of vortices at once (core/vortex_cloud.hpp):
+// z -> turn z + shift, or turn conj(z) + shift if mirrored.
+struct Isometry {
+    Complex turn{1.0, 0.0}; // of modulus 1
+    Complex shift;
+    bool mirrored = false;
+
+    Vec2 apply(Vec2 p) const {
+        const Complex z = turn * (mirrored ? std::conj(toComplex(p)) : toComplex(p)) + shift;
+        return {z.real(), z.imag()};
+    }
+    Vec2 inverse(Vec2 p) const {
+        const Complex z = std::conj(turn) * (toComplex(p) - shift);
+        return {z.real(), mirrored ? -z.imag() : z.imag()};
+    }
+    // W at p of the image of a flow, from the flow's own W at inverse(p).
+    Complex carryW(Complex w) const { return std::conj(turn) * (mirrored ? std::conj(w) : w); }
+};
+
+struct ImageGroup {
+    std::vector<Isometry> images; // one per mirrored copy, without the original
+    std::optional<Vec2> period;   // a channel: everything also repeats at every multiple of this
+    bool exact = true;            // false if the copies had to be truncated
+};
+
+ImageGroup buildImageGroup(std::span<const SymmetryWall> walls);
+
 ImageSystem buildImageSystem(std::span<const FlowElement> elements, std::span<const SymmetryWall> walls);
 
 // The uniform flow left after imposing the walls (see above). Unchanged when there are no walls.

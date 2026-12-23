@@ -1,0 +1,10 @@
+{
+  "format": "pfl-scene",
+  "version": 1,
+  "elements": [
+    {"type": "vortex_patch", "circulation": 6.283185307179586, "x": -1.1, "y": 0.0, "radius": 0.55, "vortices": 400},
+    {"type": "vortex_patch", "circulation": 6.283185307179586, "x": 1.1, "y": 0.0, "radius": 0.55, "vortices": 400}
+  ],
+  "motion": {"free_vortices": true, "paths": false, "speed": 1.0},
+  "plot": {"x_min": -4, "x_max": 4, "y_min": -2.5, "y_max": 2.5, "streamline_density": 14, "arrows": true, "arrow_spacing_px": 160, "show_images": true, "stagnation_points": false, "particles": false, "particle_trails": true}
+}

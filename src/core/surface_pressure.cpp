@@ -274,8 +274,9 @@ std::optional<std::pair<std::vector<Vec2>, double>> pathTo(const Branch& branch,
     return std::pair{std::move(points), distance};
 }
 
-// W is analytic, so its derivative along x is dW/dz. Damped far from a root; stops at a root, on
-// leaving `searchArea` or on entering a panel body (inside which W means nothing).
+// W is analytic, so its derivative along x is dW/dz, except inside a vortex patch, where the step takes
+// the derivatives along x and y. Damped far from a root; stops at a root, on leaving `searchArea` or on
+// entering a panel body (inside which W means nothing).
 Complex newtonOnVelocity(const FlowField& field, Complex z, const Rect& searchArea, double extent) {
     const double h = 1e-6 * extent;
     const auto w = [&field](Complex q) { return field.complexVelocity(toVec(q)); };
@@ -284,6 +285,13 @@ Complex newtonOnVelocity(const FlowField& field, Complex z, const Rect& searchAr
         const Complex derivative = (w(z + h) - w(z - h)) / (2.0 * h);
         if (!finite(value) || !finite(derivative) || std::abs(derivative) == 0.0) break;
         Complex step = value / derivative;
+        if (field.rotational(toVec(z))) {
+            const Complex alongY = (w(z + Complex{0.0, h}) - w(z - Complex{0.0, h})) / (2.0 * h);
+            const double determinant = derivative.real() * alongY.imag() - derivative.imag() * alongY.real();
+            if (determinant == 0.0) break;
+            step = Complex{value.real() * alongY.imag() - value.imag() * alongY.real(),
+                           derivative.real() * value.imag() - derivative.imag() * value.real()} / determinant;
+        }
         const double stepLength = std::abs(step);
         if (stepLength > 0.1 * extent) step *= 0.1 * extent / stepLength;
         z -= step;
@@ -602,7 +610,7 @@ StreamlineSet dividingStreamlines(const FlowField& field, Vec2 point, std::vecto
 
 std::vector<BodySurface> findBodySurfaces(const FlowModel& model, const Rect& view, const SurfaceSettings& settings) {
     std::vector<BodySurface> bodies;
-    if (!(model.freeStreamSpeed > 0.0)) return bodies;
+    if (!(model.pressureReference() > 0.0)) return bodies;
     const FlowField& field = model.field;
     for (std::size_t i = 0; i < field.panelBodies.size(); ++i) bodies.push_back(panelSurface(model, i));
     const std::optional<Rect> region = bodyRegion(field, model.freeStreamSpeed);

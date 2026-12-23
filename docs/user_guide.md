@@ -73,6 +73,7 @@ dialog always opens at once.
 | Uniform flow | speed U∞ ≥ 0, direction α | u = U∞ cos α, v = U∞ sin α |
 | Source / sink | strength m = Λ, position (x₀, y₀) | Λ > 0 source, Λ < 0 sink (Λ = flow rate per unit depth) |
 | Point vortex | circulation Γ, position | Γ > 0 turns **clockwise** (Anderson) |
+| Vortex patch | circulation Γ of the whole patch, radius R, centre, number of small vortices N | a disc of even vorticity, Γ > 0 clockwise (see *Vortex patches*) |
 | Doublet | strength μ, position, axis angle β | F = μ e^(iβ)/(z − z₀); β = α with a uniform flow at α gives a cylinder of radius √(μ/U∞) |
 | Sector (wedge) flow | strength V, vertex, wall angles θ₁, θ₂ | 0 < θ₂ − θ₁ ≤ 360°, n = 180°/(θ₂ − θ₁) |
 | Symmetry wall | a point on the wall, angle φ | infinite straight wall with zero normal velocity |
@@ -240,6 +241,84 @@ hold the animation still. Resizing the window stops the recording, and the video
 
 MP4 export uses Windows Media Foundation. Windows "N" editions do not include it unless the
 Media Feature Pack is installed; there, record a GIF instead.
+
+## Free vortices
+
+In a real fluid a vortex is carried along by the flow around it. **View → Free vortices** (Ctrl+M)
+lets the vortices and vortex patches of the scene do that: each one drifts with the velocity that everything else
+gives it, the other vortices, uniform flows, sources, sinks and wall images, but not its own. It is
+off at start, and then every vortex stays where you put it.
+
+A bar under the plot controls the motion:
+
+- **Play / Pause** (Space). Streamlines, particles and dye follow the vortices; Pause holds all of
+  them still.
+- **Reset** puts the vortices back where they started. Those starting positions are also what
+  **Save** writes, wherever the vortices are at the time.
+- **t** is the time in the units of the flow. **Speed** sets the pace of the animation, not the flow.
+- **Paths** draws where each vortex has been, with a dot at its start.
+
+Tick **Pinned** in a vortex's dialog to keep that one in place; it is drawn with a pin. Circulations and
+the other elements can be changed on the way, and the motion goes on. Dragging a vortex or adding an
+element makes the arrangement on the screen the new start; Undo brings the old one back.
+
+What to expect of point vortices (all but the last are in the **Examples** menu):
+
+| Vortices | Motion |
+|---|---|
+| Two | They never get closer or farther apart: they turn about their centre of vorticity once in 4π²d²/(Γ₁ + Γ₂) |
+| Two with Γ₂ = −Γ₁ | They travel side by side in a straight line at Γ/2πd |
+| One at height a above a wall | It moves along the wall at Γ/4πa, carried by its image |
+| Three | They can **collide**: with Γ₁Γ₂ + Γ₂Γ₃ + Γ₃Γ₁ = 0 and Γ₁Γ₂l₁₂² + Γ₂Γ₃l₂₃² + Γ₃Γ₁l₃₁² = 0 the triangle keeps its shape and shrinks to a point in a finite time, or, as its mirror image, grows for ever |
+| One near a sink | It spirals in, or goes straight in if nothing else moves the fluid |
+
+When vortices meet, or reach a sink, the motion stops there and the bar says which ones and where:
+the point-vortex equations have no answer to what comes next. The collision of three needs exact
+positions, so moving one of them a little makes them miss.
+
+Vortices do not attract each other as galaxies do. The flow gives a vortex its velocity, not its
+acceleration, which is why two alone only circle. Two vortex **patches** can merge, though, and look much like
+two galaxies doing so.
+
+### Vortex patches
+
+A real vortex has a core. The **Vortex patch** tool adds one: vorticity spread evenly over a disc of radius R
+(Rankine's vortex), made of N small vortices with Γ/N each, drawn as dots in one colour per patch.
+Outside it the flow is that of a point vortex, V_θ = −Γ/2πr; inside, the fluid turns like a solid body,
+V_θ = −Γr/2πR². Drag it by its centre or by any of its dots.
+
+With **Free vortices** on, every small vortex drifts by itself, so the patch turns and changes shape:
+
+| Patches | Motion |
+|---|---|
+| One | It turns on the spot, once in 4π²R²/Γ |
+| Two equal ones, centres closer than about 3.3 R | They wind round each other, throw out arms and **merge** (example *two patches merge*, 3 R) |
+| Two equal ones farther apart | They pull each other a little out of shape and go on circling (example *too far apart to merge*, 4 R) |
+| A weak one near a strong one | It is drawn out into a spiral around the strong one |
+
+Nothing pulls the patches together: they merge because each stretches the other in its flow. The arms carry
+vorticity outwards while the rest moves in, so that ΣΓ|z|² stays the same. The 3.3 R comes from computations; there
+is no simple formula for it. Patches never collide in the sense above, so nothing stops, except when one reaches a sink.
+
+- **N** is 50 to 2,000. More vortices give a sharper edge and finer arms, and a slower animation: with
+  several patches 200 to 400 each is a good choice. Each small vortex has a smooth core 2.5 times as wide as their
+  spacing, so the edge of the patch is blurred by about that much.
+- Long after the patches have merged, single dots wander differently for the smallest change at the start. The
+  overall shape can be trusted, the place of each dot cannot.
+- **Reset** makes the patches round again. If you drag a deformed patch, or add an element, the shapes on the screen
+  become the new start and are saved with the scene; **Make it round again** in a patch's dialog undoes that.
+- There is no Cp with a patch in the scene, moving or not: the fluid inside turns, and Bernoulli's constant
+  differs from streamline to streamline there. For the same reason φ does not exist inside a patch, and
+  equipotentials stop at its edge.
+
+Limits: the vortices move among uniform flows, sources, sinks and walls. With a doublet, a sector flow, a
+source-panel body or a vortex-sheet airfoil in the scene they stay, and the bar says why. While they
+are free the flow is unsteady, so there is no Cp and no surface pressure: Cp = 1 − |V|²/V∞² is
+Bernoulli's equation for a steady flow. The streamlines are those of the moment, and particles and dye do
+not follow them exactly.
+
+A recording made with **Start from fresh particles and dye** also starts the vortices from the
+beginning and plays them.
 
 ## Symmetry walls
 
@@ -708,9 +787,9 @@ The 3D mode does not yet have thick wings.
 ## Verifying the physics
 
 **Verify → Physics checks...** (F5) tests the program against potential-flow theory, in front of
-you. In the 2D mode, each of the 61 checks runs the program's own code and compares the result with the exact one,
+you. In the 2D mode, each of the 67 checks runs the program's own code and compares the result with the exact one,
 written out separately, mostly in polar form, without using the program's equations. The checks are
-in ten groups:
+in eleven groups:
 
 | Group | What is checked |
 |---|---|
@@ -723,6 +802,7 @@ in ten groups:
 | Particles and dye | Tracer particles against the exact orbit around a vortex and against ψ past a cylinder; dye against ψ and the spacing V∞Δt |
 | Panel methods | Source panels on a cylinder (exact at the control points, and Anderson's 8-panel strengths), on an ellipse (second-order convergence of Cp), the panel strengths against the exact source sheet (first order), the panel sums near and far, the field around an ellipse against its conformal map, a lifting cylinder from a vortex inside panels, no flow through the panels, drawn outlines (the spline through points on an ellipse, and its flow), NACA 4-digit geometry and Σλs, and a concave body against the panels summed directly |
 | Thin airfoils | A flat plate's c_l → 2π sin α (second order) and its γ(x) = 2V∞ sin α √((c − x)/x) with γ(TE) = 0; the NACA 2412 mean line's α_L0 and c_m,c/4 against thin-airfoil theory (itself checked by quadrature); a circular arc against the exact Joukowski solution, c_l and the whole field; ∮V·dl = Γ and the Blasius lift ρV∞Γ with no drag; the panel sums against the Biot–Savart integral; and no flow through the camber line beside a source-panel body |
+| Free vortices | The circle of two vortices and its period, a pair travelling straight on, the speed of a vortex along a wall and in a channel, the time and place at which three collide, the quantities that never change (centre of vorticity, ΣΓr², energy), a vortex patch against Rankine's vortex and the rate it turns at, and one pair of patches that merges beside one that does not |
 | Saving and reopening | A scene with every kind of element saved to a file and reopened: every parameter, the rakes, the plot settings and the streamlines come back |
 
 The checks run one after another, and each turns into a green tick when it passes (red cross if

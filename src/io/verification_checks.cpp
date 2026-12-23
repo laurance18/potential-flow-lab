@@ -27,6 +27,7 @@ Scene everythingScene() {
     scene.elements = {UniformFlow{.speed = 1.3, .angle = 12.0 * deg},
                       SourceSink{.strength = 2.5, .position = {-1.5, 0.6}},
                       Vortex{.circulation = -3.0, .position = {0.7, 1.1}},
+                      VortexPatch{.circulation = 1.7, .position = {-2.6, 0.9}, .radius = 0.3, .count = 120},
                       Doublet{.strength = 0.4, .position = {1.5, 1.4}, .angle = 35.0 * deg},
                       SectorFlow{.strength = 0.8, .vertex = {-3.0, -2.0}, .wall1 = 10.0 * deg, .wall2 = 100.0 * deg},
                       SymmetryWall{.point = {0.0, -0.5}, .angle = 7.0 * deg},

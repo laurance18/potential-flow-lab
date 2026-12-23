@@ -56,6 +56,7 @@ std::pair<double, double> defaultRange(ParameterKind kind, double value, const R
         break;
     }
     case ParameterKind::Count: r = {static_cast<double>(k_minPanels), std::max(200.0, value)}; break;
+    case ParameterKind::VortexCount: r = {static_cast<double>(k_minPatchVortices), static_cast<double>(k_maxPatchVortices)}; break;
     }
     return {std::min(r.first, value), std::max(r.second, value)};
 }
@@ -177,7 +178,7 @@ bool ParameterPanel::drawSlider(ParameterRef ref, const ElementParameter& parame
     const double low = toDisplay(parameter, r.low);
     const double high = toDisplay(parameter, r.high);
     ImGui::BeginDisabled(swept && m_playing);
-    const char* format = isAngle(parameter) ? "%.1f°" : parameter.kind == ParameterKind::Count ? "%.0f" : "%.4g";
+    const char* format = isAngle(parameter) ? "%.1f°" : isWholeNumber(parameter.kind) ? "%.0f" : "%.4g";
     const bool changed = ImGui::SliderScalar("##value", ImGuiDataType_Double, &shown, &low, &high, format);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("%s\n%s", parameter.help,
