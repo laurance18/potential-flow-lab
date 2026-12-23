@@ -31,7 +31,7 @@ Scene everythingScene() {
                       Wing{.position = {-0.3, 0.1, 0.2}, .span = 3.1, .rootChord = 1.1, .tipChord = 0.7, .sweep = 17.0 * deg, .dihedral = 4.0 * deg, .incidence = 6.0 * deg,
                            .twist = -2.0 * deg, .bank = 9.0 * deg, .heading = 11.0 * deg, .nacaCamber = 2, .nacaPosition = 3, .chordPanels = 4, .spanPanels = 12},
                       Body{.position = {-0.4, 0.9, 1.6}, .length = 1.7, .width = 0.6, .height = 0.5, .incidence = 7.0 * deg, .bank = 14.0 * deg, .heading = -9.0 * deg,
-                           .lengthPanels = 10, .roundPanels = 12},
+                           .lengthPanels = 10, .roundPanels = 12, .shape = BodyShape::Fuselage, .noseShare = 0.25, .tailShare = 0.35},
                       SymmetryPlane{{0.0, 0.0, -1.7}, {0.0, 90.0 * deg}}};
     scene.rakes = {{.start = {-3.0, 0.0, -0.5}, .end = {-3.0, 0.2, 1.0}, .emitters = 7}};
     scene.view.seeds = SeedPattern::HorizontalSheet;

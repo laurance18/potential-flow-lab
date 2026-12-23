@@ -102,7 +102,7 @@ std::string describe(const SceneElement& element) {
                                    e.nacaCamber < 0 ? " upside down" : "", e.incidence * k_degrees + 0.0, pointText(e.position));
             },
             [](const Body& e) {
-                return std::format("ellipsoid {:.4g} long, {:.4g} wide and {:.4g} high, incidence {:.4g}° at {}", e.length, e.width, e.height,
+                return std::format("{} {:.4g} long, {:.4g} wide and {:.4g} high, incidence {:.4g}° at {}", e.shape == BodyShape::Fuselage ? "fuselage" : "ellipsoid", e.length, e.width, e.height,
                                    e.incidence * k_degrees + 0.0, pointText(e.position));
             },
         },
@@ -163,11 +163,15 @@ std::optional<std::string> elementError(const SceneElement& element) {
                 return std::nullopt;
             },
             [](const Body& e) -> std::optional<std::string> {
-                for (const double v : {e.length, e.width, e.height, e.incidence, e.bank, e.heading}) {
+                for (const double v : {e.length, e.width, e.height, e.incidence, e.bank, e.heading, e.noseShare, e.tailShare}) {
                     if (!std::isfinite(v)) return "Every parameter must be a finite number.";
                 }
                 if (!isFinite(e.position)) return "Every parameter must be a finite number.";
                 if (!(e.length > 0.0) || !(e.width > 0.0) || !(e.height > 0.0)) return "The length, width and height must be positive.";
+                // A little room for the rounding of percentages.
+                if (e.noseShare < k_minBodyShare || e.tailShare < k_minBodyShare || e.noseShare + e.tailShare > 1.0 + 1e-9) {
+                    return std::format("The nose and the tail must each be at least {:.0f}% of the length, and at most all of it together.", 100.0 * k_minBodyShare);
+                }
                 if (e.lengthPanels < k_minBodyPanels || e.lengthPanels > k_maxLengthPanels || e.roundPanels < k_minBodyPanels ||
                     e.roundPanels > k_maxRoundPanels || e.roundPanels % 4 != 0) {
                     return std::format("A body needs {} to {} panels along its length and a multiple of 4 from {} to {} round it.",
@@ -251,6 +255,23 @@ Vec3 Body::turned(Vec3 v) const {
     const double ci = std::cos(incidence);
     const double si = std::sin(incidence);
     return bankedAndHeaded({ci * v.x + si * v.z, v.y, ci * v.z - si * v.x}, bank, heading);
+}
+
+double Body::widthAt(double share) const {
+    if (!(share > 0.0) || !(share < 1.0)) return 0.0;
+    if (shape == BodyShape::Ellipsoid) return 2.0 * std::sqrt(share * (1.0 - share));
+    if (share < noseShare) {
+        const double t = 1.0 - share / noseShare;
+        return std::sqrt(1.0 - t * t);
+    }
+    const double t = std::max(1.0 - (1.0 - share) / tailShare, 0.0);
+    return 1.0 - t * t;
+}
+
+double Body::volume() const {
+    // The integral of widthAt()^2: 2/3 of the nose, all of the middle and 8/15 of the tail.
+    const double filled = shape == BodyShape::Ellipsoid ? 2.0 / 3.0 : 1.0 - noseShare / 3.0 - 7.0 / 15.0 * tailShare;
+    return filled * frontalArea() * length;
 }
 
 double angleOfAttack(const Body& body, Vec3 stream) { return std::atan2(dot(stream, body.heightAxis()), dot(stream, body.lengthAxis())); }

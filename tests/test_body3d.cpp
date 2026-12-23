@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <string>
@@ -62,6 +63,78 @@ TEST_CASE("3D body: the axes of a body turn as a wing's do") {
     CHECK(elementError(Body{.roundPanels = 18}).has_value());
     CHECK(elementError(Body{.lengthPanels = 100}).has_value());
     CHECK_FALSE(elementError(Body{}).has_value());
+}
+
+TEST_CASE("3D fuselage: its outline, volume and rings") {
+    Body body{.length = 5.0, .width = 0.7, .height = 0.8, .lengthPanels = 24, .shape = BodyShape::Fuselage, .noseShare = 0.16, .tailShare = 0.4};
+    CHECK(body.widthAt(0.0) == 0.0);
+    CHECK(body.widthAt(0.16) == Approx(1.0));
+    CHECK(body.widthAt(0.4) == 1.0);
+    CHECK(body.widthAt(0.8) == Approx(0.75));
+    CHECK(body.widthAt(1.0) == 0.0);
+    double filled = 0.0;
+    for (int i = 0; i < 20'000; ++i) filled += std::pow(body.widthAt((i + 0.5) / 20'000), 2.0) / 20'000;
+    CHECK(body.volume() == Approx(filled * body.frontalArea() * body.length).epsilon(1e-6));
+    CHECK(Body{}.volume() == Approx(k_pi / 6.0 * 2.4 * 0.8 * 0.8));
+
+    // For any proportions the rings go from the nose to the tail, and the panels make a convex body without gaps.
+    for (const auto& [nose, tail, length] : {std::array{0.16, 0.4, 5.0}, std::array{0.02, 0.98, 2.0}, std::array{0.98, 0.02, 2.0}, std::array{0.3, 0.02, 0.4}, std::array{0.02, 0.02, 20.0}}) {
+        body.noseShare = nose;
+        body.tailShare = tail;
+        body.length = length;
+        REQUIRE_FALSE(elementError(body).has_value());
+        const SurfaceGrid grid = bodyGrid(body);
+        for (std::size_t i = 0; i < grid.rows; ++i) CHECK(grid.nodes[grid.node(i, 0)].x < grid.nodes[grid.node(i + 1, 0)].x);
+        const SourcePanels panels = makeSourcePanels(grid, 0, 0);
+        Vec3 sum;
+        for (const SourcePanel& panel : panels.panels) {
+            CHECK(panel.area > 0.0);
+            sum += panel.normal * panel.area;
+        }
+        CHECK(pfl::flow3d::length(sum) < 1e-12 * panels.area());
+        CHECK(std::ranges::all_of(grid.nodes, [&](Vec3 p) { return panels.nearest(p).height < 1e-9; }));
+        CHECK(modelOf({UniformFlow{1.0, {0.1, 0.1}}, body}).panelLeakage < 1e-11);
+    }
+    body.noseShare = 0.7;
+    body.tailShare = 0.4;
+    CHECK(elementError(body).has_value());
+    body.noseShare = 0.0;
+    CHECK(elementError(body).has_value());
+}
+
+TEST_CASE("3D fuselage: loads and stagnation points settle, and beside a wall and a wing all is solved together") {
+    std::vector<double> moments;
+    for (const int rows : {16, 24, 40}) {
+        const Body body{.length = 5.0, .width = 0.7, .height = 0.8, .incidence = 6.0 * k_degree, .lengthPanels = rows, .shape = BodyShape::Fuselage};
+        const FlowModel model = modelOf({UniformFlow{}, body});
+        const BodyLoads& loads = model.bodyLoads.at(0);
+        CHECK(length(loads.force) < 1e-12); // though its ends are not alike
+        CHECK(loads.stagnationPoints.size() == 2);
+        moments.push_back(loads.moment);
+    }
+    CHECK(moments[0] == Approx(moments[2]).epsilon(0.01));
+    CHECK(moments[1] == Approx(moments[2]).epsilon(0.005));
+
+    // On the ground the lower half is its image.
+    const Body lying{.length = 4.0, .shape = BodyShape::Fuselage};
+    CHECK(modelOf({UniformFlow{}, lying, SymmetryPlane{}}).field.bodies.size() == 1);
+    const FlowModel all = modelOf({UniformFlow{}, Body{.position = {0.0, 0.0, 0.8}, .length = 4.0, .shape = BodyShape::Fuselage}, SymmetryPlane{}, Wing{.position = {0.0, 0.0, 1.8}, .span = 3.0}});
+    CHECK(all.panelLeakage < 1e-12);
+}
+
+TEST_CASE("3D fuselage: streamlines go round it to the end of the tail") {
+    const Body body{.length = 3.6, .width = 0.8, .height = 0.8, .incidence = 8.0 * k_degree, .lengthPanels = 24, .shape = BodyShape::Fuselage};
+    const FlowModel model = modelOf({UniformFlow{}, body});
+    const Box3 narrow{{-2.6, -1.0, -1.0}, {2.6, 1.0, 1.0}};
+    const std::vector<Streamline> lines = computeStreamlines(model.field, {.box = narrow, .pattern = SeedPattern::Grid, .density = 25}, 1.0);
+    REQUIRE(lines.size() > 400);
+    std::size_t ended = 0;
+    for (const Streamline& line : lines) {
+        CHECK(std::ranges::all_of(line.points, [&](Vec3 p) { return model.field.bodies[0].clearance(p) > -0.03; }));
+        const Vec3 last = line.points.back();
+        if (std::max({last.x / narrow.max.x, std::abs(last.y), std::abs(last.z)}) < 0.95) ++ended;
+    }
+    CHECK(ended <= 4);
 }
 
 TEST_CASE("3D body: a source pulls a sphere, and one sphere another in a stream") {

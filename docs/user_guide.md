@@ -555,7 +555,7 @@ element. Undo and Redo (Ctrl+Z, Ctrl+Y) work as in 2D.
 | Vortex line | φ = Γθ / 2π | Circulation Γ, a point on the line and its axis. The line is straight and endless |
 | Vortex ring | φ = −ΓΩ / 4π | Circulation Γ, radius, centre and axis; Ω is the solid angle the ring is seen under |
 | Wing | a lattice of vortex rings with a wake | Planform, span, chords, incidence, sweep, dihedral, twist, camber, position, attitude and number of panels |
-| Body | sources spread over the panels of its surface | Length, width and height, incidence, position of the centre, attitude and number of panels |
+| Body | sources spread over the panels of its surface | Shape, length, width and height, incidence, position of the centre, attitude and number of panels |
 
 Directions are two angles: the **azimuth**, counter-clockwise from +x seen from above, and the
 **elevation** above the horizontal. The default, 0° and 0°, is +x.
@@ -612,7 +612,9 @@ What the model leaves out:
 
 ### Solid bodies
 
-A body is an **ellipsoid** of any length, width and height: a sphere, a cigar or a disc. Unlike the bodies that
+A body is an **ellipsoid** of any length, width and height: a sphere, a cigar or a disc. Or, with **Shape** set to
+*Fuselage*, it has a round nose, a straight middle and a tail that narrows to a point; **Nose** and **Tail** say how
+much of the length they take. Unlike the bodies that
 sources and doublets make, it keeps its shape whatever flows past it, at any angle and beside anything else.
 **Attitude and panels** holds the bank, the heading and the number of panels.
 
@@ -698,7 +700,7 @@ the frame rate and the load of the graphics card.
 
 ### Physics checks and help
 
-**Verify → Physics checks...** (F5) runs 35 checks of the 3D mode against exact results; see *Verifying the
+**Verify → Physics checks...** (F5) runs 36 checks of the 3D mode against exact results; see *Verifying the
 physics*. **Help → Sign conventions...** and **Keyboard shortcuts...** list those of the 3D mode.
 
 The 3D mode does not yet have thick wings.
@@ -735,7 +737,7 @@ numbers next to the exact ones, the error and the tolerance. **Show in plot** lo
 the plot, so you can look at it and change it. **Copy report** copies every result as plain text,
 for example for a lab report. The same checks run in the unit tests (`tests/test_verification.cpp`).
 
-The 3D mode has 35 checks of its own, in the same window:
+The 3D mode has 36 checks of its own, in the same window:
 
 | Group | What is checked |
 |---|---|
@@ -744,7 +746,7 @@ The 3D mode has 35 checks of its own, in the same window:
 | Vortices and dye in a stream | The pitch of the corkscrews round a vortex, the stagnation points of a vortex ring in a stream, and dye against the stream function |
 | Walls | A source and a vortex above the ground, a source between two walls, and no flow through a slanted wall |
 | Wings | No flow through the panels, the circulation round four sections, thin-airfoil theory for a very long wing, the lift slope of short rectangular wings against lifting-surface theory, the least drag C_L²/(π AR) of an elliptical wing, and the drag on the panels against the drag in the wake |
-| Solid bodies | Cp on a sphere and on an ellipsoid at an angle, made of source panels, against the exact flow; no force on the ellipsoid but Munk's moment; and no flow through a body and a wing beside it, above the ground |
+| Solid bodies | Cp on a sphere and on an ellipsoid at an angle, made of source panels, against the exact flow; no force on the ellipsoid but Munk's moment; the middle of a long fuselage against a cylinder; and no flow through a body and a wing beside it, above the ground |
 | Symmetry, saving | A turned scene gives the turned flow; a saved scene comes back complete |
 
 Wings and solid bodies are calculated with a finite number of panels, so their checks agree to about 0.1% and 1%, not to rounding.

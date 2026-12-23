@@ -149,6 +149,7 @@ TEST_CASE("3D scene: files that are wrong are refused with a reason") {
     CHECK(error(withElement(body + R"("height": 0})")).find("height") != std::string::npos);
     CHECK(error(withElement(body + R"("height": 1, "round_panels": 13})")).find("multiple of 4") != std::string::npos);
     CHECK(scene3dFromJson(withElement(body + R"("height": 1})")).scene.has_value()); // the rest has defaults
+    CHECK(error(withElement(body + R"("height": 1, "shape": "fuselage", "nose_share": 0.8})")).find("nose") != std::string::npos);
     const std::string head = R"({"format": "pfl-scene-3d", "version": 1, "elements": [], "view": )";
     CHECK(error(head + R"({"x_min": 5}})").find("view") != std::string::npos);
     CHECK(error(head + R"({"streamline_density": 0}})").find("density") != std::string::npos);

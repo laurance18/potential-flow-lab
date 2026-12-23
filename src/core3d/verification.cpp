@@ -789,6 +789,39 @@ VerificationResult checkMunk() {
                   {{"C_m", num(loads.moment), num(exact)}, {"C_L", num(loads.lift), "0"}, {"C_D", num(loads.drag), "0"}, {"C_Y", num(loads.sideForce), "0"}},
                   "C_m > 0 lifts the nose further: a long body in a stream is unstable without a tail.");
 }
+constexpr double k_longAlpha = 20.0 * deg;
+Scene longFuselageScene() {
+    Scene scene = sceneOf({UniformFlow{}, Body{.length = 30.0, .width = 1.0, .height = 1.0, .incidence = k_longAlpha, .lengthPanels = 24, .roundPanels = 32, .shape = BodyShape::Fuselage, .noseShare = 0.1, .tailShare = 0.15}});
+    scene.view.box = {{-16.0, -4.0, -7.0}, {16.0, 4.0, 7.0}};
+    scene.view.camera.frame(scene.view.box, 1.4);
+    scene.view.seeds = SeedPattern::Vertical;
+    return scene;
+}
+VerificationResult checkLongFuselage() {
+    const FlowModel model = buildFlowModel(longFuselageScene());
+    const Body& body = model.bodies.at(0);
+    const std::vector<SourcePanel>& panels = model.field.bodies.at(0).panels;
+    const BodyLoads& loads = model.bodyLoads.at(0);
+    Tally tally;
+    std::vector<Comparison> comparisons;
+    for (std::size_t i = 0; i < panels.size(); ++i) {
+        const Vec3 p = panels[i].centre;
+        if (std::abs(dot(p, body.lengthAxis())) > 3.0) continue; // the middle, more than 5 widths from the nose and the tail
+        const double y = dot(p, body.widthAxis());
+        const double z = dot(p, body.heightAxis());
+        const double sine2 = y * y / (y * y + z * z); // of the angle from the lower side
+        const double across = std::sin(k_longAlpha) * std::sin(k_longAlpha);
+        const double exact = 1.0 - (1.0 - across) - 4.0 * across * sine2;
+        const double program = 1.0 - lengthSquared(loads.velocities[i]);
+        tally.add(program - exact);
+        if (comparisons.size() < 5 && tally.samples % 4 == 1) comparisons.push_back({std::format("Cp at {:.0f}° round it", std::abs(std::atan2(y, -z)) / deg), num(program), num(exact)});
+    }
+    comparisons.push_back({"C_L", num(loads.lift), "0"});
+    comparisons.push_back({"C_D", num(loads.drag), "0"});
+    tally.add(loads.lift);
+    tally.add(loads.drag);
+    return finish(tally, 0.005, "max |Cp − exact|, and |C_L|, |C_D|", std::move(comparisons), "The nose and the tail are still felt a little in the middle.");
+}
 Scene bodyLeakScene() {
     return sceneOf({UniformFlow{}, Wing{.position = {0.0, 0.0, 0.9}, .span = 4.0, .incidence = 5.0 * deg, .chordPanels = 5, .spanPanels = 16},
                     Body{.position = {0.3, 0.2, 0.0}, .incidence = 6.0 * deg, .heading = 5.0 * deg}, PointSource{1.0, {-2.0, 0.5, -0.4}}, SymmetryPlane{{0.0, 0.0, -1.0}, k_up}});
@@ -872,6 +905,7 @@ constexpr std::array k_checks = {
     VerificationCheck{"Solid bodies", "Sphere made of panels", "On a sphere V = 1.5 (V∞ − (V∞·n) n), so Cp = 1 − (9/4) sin² θ, down to −1.25.", "Cp at the control point of each of 768 source panels.", solidSphereScene, checkSolidSphere},
     VerificationCheck{"Solid bodies", "Ellipsoid at an angle", "On an ellipsoid V = w − (w·n) n, with a constant w = Σ (1 + k_i) V∞,i along its axes; k_i is its added mass (Lamb).", "Cp at the control points of an ellipsoid three times as long as wide, at 15°.", spheroidScene, checkSpheroid},
     VerificationCheck{"Solid bodies", "A stream turns a long body", "There is no force on a body alone in a stream (d'Alembert), but Munk's moment: C_m = ⅔ sin 2α (k₂ − k₁).", "The loads on the same ellipsoid.", spheroidScene, checkMunk},
+    VerificationCheck{"Solid bodies", "The middle of a long fuselage", "Far from its ends the stream along it stays V∞ cos α, and the one across makes the flow round a cylinder: Cp = sin² α (1 − 4 sin² θ). No force on the whole.", "Cp on the middle of a fuselage 30 times as long as wide, at 20°.", longFuselageScene, checkLongFuselage},
     VerificationCheck{"Solid bodies", "Nothing crosses a body", "V·n = 0 at the control point of every panel, of the body and of the wing beside it.", "A body below a wing, above the ground and behind a source.", bodyLeakScene, checkBodyLeakage},
     VerificationCheck{"Symmetry", "Turning the scene turns the flow", "Nothing depends on which way the axes point.", "Turn a scene with every kind of element by 50° about z.", mixedScene, checkTurned},
 };

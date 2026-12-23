@@ -201,9 +201,61 @@ SurfaceGrid ellipsoidGrid(Vec3 centre, Vec3 semiAxes, std::size_t rows, std::siz
     return grid;
 }
 
+namespace {
+
+// Where the rings of a fuselage are, as shares of its length: 0 for the nose to 1 for the end of the tail.
+std::vector<double> fuselageRings(const Body& body, std::size_t rows) {
+    constexpr std::size_t steps = 256; // of the nose, and of the tail
+    const double nose = body.noseShare;
+    const double tail = body.tailShare;
+    const double radius = 0.25 * (body.width + body.height) / body.length;
+    // Fine steps along the outline (x, r) from the front to the end, with its length and the angle it turned through.
+    std::vector<double> x = {0.0};
+    std::vector<double> along = {0.0};
+    std::vector<double> turned = {0.0};
+    double lastRadius = 0.0;
+    const auto add = [&](double share, double r, double slope) { // slope: of the outline, falling from pi / 2
+        along.push_back(along.back() + std::hypot(share - x.back(), r - lastRadius));
+        turned.push_back(0.5 * k_pi - slope);
+        x.push_back(share);
+        lastRadius = r;
+    };
+    for (std::size_t i = 1; i <= steps; ++i) {
+        const double t = 0.5 * k_pi * static_cast<double>(i) / steps;
+        add(nose * (1.0 - std::cos(t)), radius * std::sin(t), std::atan2(radius * std::cos(t), nose * std::sin(t)));
+    }
+    for (std::size_t i = 0; i <= steps; ++i) {
+        const double t = static_cast<double>(i) / steps;
+        add(1.0 - tail * (1.0 - t), radius * (1.0 - t * t), -std::atan2(2.0 * radius * t, tail));
+    }
+    std::vector<double> rings = {0.0};
+    std::size_t k = 1;
+    const auto progress = [&](std::size_t i) { return 0.5 * along[i] / along.back() + 0.5 * turned[i] / turned.back(); };
+    for (std::size_t row = 1; row < rows; ++row) {
+        const double wanted = static_cast<double>(row) / static_cast<double>(rows);
+        while (k + 1 < x.size() && progress(k) < wanted) ++k;
+        const double span = progress(k) - progress(k - 1);
+        rings.push_back(x[k - 1] + (x[k] - x[k - 1]) * (span > 0.0 ? (wanted - progress(k - 1)) / span : 1.0));
+    }
+    rings.push_back(1.0);
+    return rings;
+}
+
+} // namespace
+
 SurfaceGrid bodyGrid(const Body& body) {
     SurfaceGrid grid = ellipsoidGrid({}, Vec3{body.length, body.width, body.height} * 0.5, static_cast<std::size_t>(body.lengthPanels),
                                      static_cast<std::size_t>(body.roundPanels));
+    if (body.shape == BodyShape::Fuselage) {
+        const std::vector<double> rings = fuselageRings(body, grid.rows);
+        for (std::size_t i = 0; i <= grid.rows; ++i) {
+            const double size = 0.5 * body.widthAt(rings[i]);
+            for (std::size_t j = 0; j <= grid.columns; ++j) {
+                const double angle = 2.0 * k_pi * static_cast<double>(j % grid.columns) / static_cast<double>(grid.columns);
+                grid.nodes[grid.node(i, j)] = {(rings[i] - 0.5) * body.length, body.width * size * std::sin(angle), body.height * size * std::cos(angle)};
+            }
+        }
+    }
     for (Vec3& p : grid.nodes) p = body.position + body.turned(p);
     return grid;
 }

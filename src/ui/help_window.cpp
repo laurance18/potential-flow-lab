@@ -631,7 +631,8 @@ void HelpWindow::drawConventions3d() {
         {"Wing", "Placed by the quarter-chord point of its root. Incidence, twist: > 0 nose up. Sweep: > 0 back towards the tips. Dihedral: > 0 tips up. Bank: > 0 "
                  "right tip down. Heading: as an azimuth. It is thin: a lattice of vortex rings on the camber surface, solved so that V·n = 0 on every panel, "
                  "with a wake that leaves the trailing edge along the free stream."},
-        {"Body", "A solid ellipsoid, placed by its centre: length from nose to tail, width and height. Incidence, bank and heading as a wing's. Its surface is "
+        {"Body", "A solid ellipsoid or fuselage, placed by its centre: length from nose to tail, width and height. The nose of a fuselage is half an ellipsoid and its "
+                 "tail narrows as 1 − s² to a point. Incidence, bank and heading as a wing's. Its surface is "
                  "covered with flat source panels, solved together with the wings so that V·n = 0 on every one."},
         {"Wall", "A point on it and its normal, which points into the fluid. Images: a source keeps Λ, a doublet and a ring get the mirrored axis, a straight "
                  "vortex the mirrored axis and −Γ, a wing or body its mirror image. A uniform flow keeps only its part along the wall."},

@@ -74,6 +74,8 @@ constexpr std::array k_body = {
     coordinate<Body, &Body::position, &Vec3::x>("x₀"),
     coordinate<Body, &Body::position, &Vec3::y>("y₀"),
     coordinate<Body, &Body::position, &Vec3::z>("z₀"),
+    field<Body, &Body::noseShare>("Nose of a fuselage", ParameterKind::Share),
+    field<Body, &Body::tailShare>("Tail of a fuselage", ParameterKind::Share),
 };
 constexpr std::array k_vortexLine = {
     field<VortexLine, &VortexLine::circulation>("Circulation Γ", ParameterKind::Strength),

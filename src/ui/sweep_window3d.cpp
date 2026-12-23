@@ -25,11 +25,14 @@ constexpr double k_frameBudget = 0.02; // seconds of calculating per frame, so t
 constexpr int k_maxSteps = 501;
 constexpr double k_smallestRange = 0.05; // of the vertical axis, relative to the values on it
 
-double toDisplay(const ElementParameter& p, double value) { return p.kind == ParameterKind::Angle ? value * k_degrees : value; }
-double fromDisplay(const ElementParameter& p, double value) { return p.kind == ParameterKind::Angle ? value / k_degrees : value; }
+// Angles are shown in degrees and shares in percent.
+double displayScale(const ElementParameter& p) { return p.kind == ParameterKind::Angle ? k_degrees : p.kind == ParameterKind::Share ? 100.0 : 1.0; }
+const char* unitOf(const ElementParameter& p) { return p.kind == ParameterKind::Angle ? "°" : p.kind == ParameterKind::Share ? "%" : ""; }
+double toDisplay(const ElementParameter& p, double value) { return value * displayScale(p); }
+double fromDisplay(const ElementParameter& p, double value) { return value / displayScale(p); }
 
 std::string formatValue(const ElementParameter& p, double value) {
-    return std::format("{:.4g}{}", toDisplay(p, value) + 0.0, p.kind == ParameterKind::Angle ? "°" : "");
+    return std::format("{:.4g}{}", toDisplay(p, value) + 0.0, unitOf(p));
 }
 
 // What the plot can show, of every wing or of every body.
@@ -60,6 +63,7 @@ std::pair<double, double> firstRange(ParameterKind kind, double value) {
     switch (kind) {
     case ParameterKind::Angle: return {value - 8.0 / k_degrees, value + 8.0 / k_degrees};
     case ParameterKind::Position: return {value - 1.0, value + 1.0};
+    case ParameterKind::Share: return {0.05, 0.5};
     case ParameterKind::Speed:
     case ParameterKind::Strength:
     case ParameterKind::Length: break;
@@ -144,7 +148,7 @@ void SweepWindow::drawSetup(const Scene& scene) {
     SweepSetup& s = *m_setup;
     const ElementParameter& parameter = *findParameter(scene, s.parameter);
     const float width = 90.0f * uiScale();
-    const char* format = parameter.kind == ParameterKind::Angle ? "%.4g°" : "%.6g";
+    const char* format = parameter.kind == ParameterKind::Angle ? "%.4g°" : parameter.kind == ParameterKind::Share ? "%.4g%%" : "%.6g";
     const auto limit = [&](const char* label, double& value) {
         double shown = toDisplay(parameter, value);
         ImGui::AlignTextToFramePadding();
@@ -211,7 +215,7 @@ void SweepWindow::drawResults(const Scene& scene) const {
     const float s = uiScale();
     constexpr ImPlotFlags flags = ImPlotFlags_NoTitle | ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect;
     if (!ImPlot::BeginPlot("##sweep", ImVec2(-1.0f, std::max(160.0f * s, ImGui::GetContentRegionAvail().y)), flags)) return;
-    const std::string along = quantity.againstLift ? "C_L" : parameterName(scene, m_run->parameter()) + (parameter.kind == ParameterKind::Angle ? " [°]" : "");
+    const std::string along = quantity.againstLift ? "C_L" : parameterName(scene, m_run->parameter()) + (*unitOf(parameter) != '\0' ? std::format(" [{}]", unitOf(parameter)) : std::string());
     ImPlot::SetupAxis(ImAxis_X1, along.c_str(), ImPlotAxisFlags_AutoFit);
     // A value that stays the same is a flat line, not its last digits blown up.
     double low = std::numeric_limits<double>::infinity();

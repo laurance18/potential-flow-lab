@@ -23,7 +23,6 @@ using nlohmann::json;
 constexpr const char* k_format2d = "pfl-scene";
 constexpr const char* k_format3d = "pfl-scene-3d";
 constexpr int k_version = 1;
-constexpr const char* k_ellipsoid = "ellipsoid"; // the shape of a body
 constexpr double k_degrees = 180.0 / std::numbers::pi;
 constexpr int k_maxDensity = 40; // lines across the box
 
@@ -77,6 +76,9 @@ constexpr Example3D k_examples[] = {
     {"body_ellipsoid.json", "Body: ellipsoid",
      "An ellipsoid at 15° to the stream, solved with source panels. The flow stops below its nose and above its tail,\n"
      "so nothing lifts it or holds it back, but the pressures there turn it broadside on."},
+    {"body_fuselage.json", "Body: fuselage",
+     "A fuselage at 6° to the stream. The flow speeds up where the nose turns into the straight middle, and slows down\n"
+     "towards the end of the tail. Without a wing or a tailplane the stream turns its nose up further."},
     {"body_dome.json", "Body: dome on the ground",
      "The upper half of a sphere on a wall. With its image it is a whole sphere, so the flow is 1.5 V∞ over the top."},
     {"body_and_wing.json", "Body beside a wing",
@@ -86,6 +88,8 @@ constexpr Example3D k_examples[] = {
 constexpr std::array<std::pair<SliceAxis, const char*>, 3> k_sliceAxes = {{{SliceAxis::X, "x"}, {SliceAxis::Y, "y"}, {SliceAxis::Z, "z"}}};
 constexpr std::array<std::pair<SliceQuantity, const char*>, 3> k_sliceQuantities = {
     {{SliceQuantity::Speed, "speed"}, {SliceQuantity::Pressure, "cp"}, {SliceQuantity::Disturbance, "disturbance"}}};
+
+constexpr std::array<std::pair<BodyShape, const char*>, 2> k_bodyShapes = {{{BodyShape::Ellipsoid, "ellipsoid"}, {BodyShape::Fuselage, "fuselage"}}};
 
 // The name of `value` in one of the tables above.
 template <typename Value, std::size_t N>
@@ -155,7 +159,7 @@ json elementToJson(const SceneElement& element) {
     }
     if (const auto* e = std::get_if<Body>(&element)) {
         return {{"type", "body"},
-                {"shape", k_ellipsoid},
+                {"shape", nameOf(k_bodyShapes, e->shape)},
                 {"x", e->position.x},
                 {"y", e->position.y},
                 {"z", e->position.z},
@@ -165,6 +169,8 @@ json elementToJson(const SceneElement& element) {
                 {"incidence_deg", e->incidence * k_degrees},
                 {"bank_deg", e->bank * k_degrees},
                 {"heading_deg", e->heading * k_degrees},
+                {"nose_share", e->noseShare},
+                {"tail_share", e->tailShare},
                 {"length_panels", e->lengthPanels},
                 {"round_panels", e->roundPanels}};
     }
@@ -206,13 +212,13 @@ SceneElement elementFromJson(const json& j) {
         return w;
     }
     if (type == "body") {
-        if (const std::string shape = j.value("shape", std::string(k_ellipsoid)); shape != k_ellipsoid) {
-            throw std::runtime_error("unknown shape \"" + shape + "\"");
-        }
         Body b{.position = point(), .length = num("length"), .width = num("width"), .height = num("height")};
         b.incidence = angle("incidence_deg", b.incidence);
         b.bank = angle("bank_deg", b.bank);
         b.heading = angle("heading_deg", b.heading);
+        b.shape = valueNamed(k_bodyShapes, j, "shape", b.shape);
+        b.noseShare = j.value("nose_share", b.noseShare);
+        b.tailShare = j.value("tail_share", b.tailShare);
         b.lengthPanels = j.value("length_panels", b.lengthPanels);
         b.roundPanels = j.value("round_panels", b.roundPanels);
         return b;

@@ -61,6 +61,8 @@ struct SurfaceGrid {
 // An ellipsoid with its semi-axes along x, y and z, its rings evenly spaced in the eccentric angle from the pole at
 // -x to the one at +x.
 SurfaceGrid ellipsoidGrid(Vec3 centre, Vec3 semiAxes, std::size_t rows, std::size_t columns);
+// The rings of a fuselage are spread half by the length of its outline and half by how much that turns, which puts more
+// of them on the nose. They move smoothly with every parameter.
 SurfaceGrid bodyGrid(const Body& body);
 
 struct SourcePanel {

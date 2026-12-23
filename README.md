@@ -22,7 +22,7 @@ other in a second window.
 - **Wings** of any span, taper, sweep, dihedral, twist and NACA camber, or elliptical, solved with the
   vortex lattice method: lift, induced drag, pitching moment, span efficiency and the lift along the span.
   Several wings and walls act on each other (tail in the downwash, formation flight, ground effect).
-- **Solid bodies**: ellipsoids of any proportions at any angle, solved with source panels together with the wings and
+- **Solid bodies**: ellipsoids and fuselages of any proportions at any angle, solved with source panels together with the wings and
   walls: surface Cp, forces and pitching moment.
 - A camera to turn, move and zoom, with front, side and top views, in perspective or not.
 - Streamlines as tubes coloured by speed, from a grid across the stream or a single sheet; tracer
@@ -36,7 +36,7 @@ other in a second window.
   or lowest Cp against it.
 - Exports, also from the command line: PNG images, CSV data (field, slice, streamlines, surfaces, wing loads,
   sweeps) and MP4 or GIF recordings, which can play a sweep and turn the view once round.
-- **Verify** (F5): 35 checks against exact results: Biot–Savart, the sphere and Rankine bodies, wall images,
+- **Verify** (F5): 36 checks against exact results: Biot–Savart, the sphere and Rankine bodies, wall images,
   thin-airfoil theory, elliptical wings, ellipsoids, ...
 - Example scenes and JSON scene files of its own.
 

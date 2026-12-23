@@ -12,7 +12,7 @@
 namespace pfl::flow3d {
 
 // What a parameter measures; the UI picks the first range of a sweep and the units from it.
-enum class ParameterKind { Speed, Strength, Angle, Position, Length };
+enum class ParameterKind { Speed, Strength, Angle, Position, Length, Share };
 
 struct ElementParameter {
     const char* label; // UTF-8, as in the Elements panel without its unit

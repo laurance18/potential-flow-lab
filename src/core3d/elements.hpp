@@ -130,8 +130,14 @@ double angleOfAttack(const Wing& wing, Vec3 stream);
 inline constexpr int k_minBodyPanels = 8;
 inline constexpr int k_maxLengthPanels = 40;
 inline constexpr int k_maxRoundPanels = 48;
+inline constexpr double k_minBodyShare = 0.02;
 
-// A solid body: an ellipsoid. In its own axes x runs back along its length, y to the right and z up, as a wing's.
+// Ellipsoid, or fuselage: half an ellipsoid for the nose, a straight middle and a tail that narrows to a point, in a
+// curve that leaves the middle smoothly. Its cross-sections are ellipses, all alike.
+enum class BodyShape { Ellipsoid, Fuselage };
+
+// A solid body. In its own axes x runs back along its length, y to the right and z up, as a wing's. Every shape is
+// convex, which the panel method relies on (panel_method.hpp).
 struct Body {
     Vec3 position; // its centre
     double length = 2.4;
@@ -142,8 +148,13 @@ struct Body {
     double heading = 0.0;
     int lengthPanels = 16; // from the nose to the tail
     int roundPanels = 24;  // round it (a multiple of 4, so that they are the same on its left and right, above and below)
+    BodyShape shape = BodyShape::Ellipsoid;
+    double noseShare = 0.2; // of a fuselage's length; both > 0, and together at most 1
+    double tailShare = 0.35;
 
-    double volume() const { return std::numbers::pi / 6.0 * length * width * height; }
+    double volume() const;
+    // The width and height at x = share * length behind the nose, relative to the largest ones: 0 to 1.
+    double widthAt(double share) const;
     double frontalArea() const { return std::numbers::pi / 4.0 * width * height; } // seen along its length
     Vec3 turned(Vec3 v) const; // a vector in its own axes, in space
     Vec3 lengthAxis() const { return turned({1.0, 0.0, 0.0}); }

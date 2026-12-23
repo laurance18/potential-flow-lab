@@ -125,9 +125,25 @@ bool drawWingFields(Wing& wing, const FlowModel& model, double moveSpeed) {
 
 bool drawBodyFields(Body& body, const FlowModel& model, double moveSpeed) {
     const double lengthSpeed = 0.01;
-    bool changed = dragNumber("Length", body.length, lengthSpeed, "From nose to tail", 0.01, 1e4);
-    changed |= dragNumber("Width", body.width, lengthSpeed, "From its left to its right side. Length = width = height makes a sphere", 0.01, 1e4);
+    int shape = static_cast<int>(body.shape);
+    ImGui::SetNextItemWidth(130.0f * uiScale());
+    bool changed = ImGui::Combo("Shape", &shape, "Ellipsoid\0Fuselage\0");
+    if (changed) body.shape = static_cast<BodyShape>(shape);
+    ImGui::SetItemTooltip("Ellipsoid: a sphere, cigar or disc. Fuselage: a round nose, a straight middle and a tail that\nnarrows to a point.");
+    changed |= dragNumber("Length", body.length, lengthSpeed, "From nose to tail", 0.01, 1e4);
+    changed |= dragNumber("Width", body.width, lengthSpeed, body.shape == BodyShape::Ellipsoid ? "From its left to its right side. Length = width = height makes a sphere" : "From its left to its right side, in the middle", 0.01, 1e4);
     changed |= dragNumber("Height", body.height, lengthSpeed, "From its lower to its upper side", 0.01, 1e4);
+    if (body.shape == BodyShape::Fuselage) {
+        // Together they fill the body at most.
+        const auto dragShare = [&changed](const char* label, double& share, double other, const char* help) {
+            double percent = 100.0 * share;
+            if (!dragNumber(label, percent, 0.2, help, 100.0 * k_minBodyShare, 100.0 * (1.0 - other))) return;
+            share = 0.01 * percent;
+            changed = true;
+        };
+        dragShare("Nose [%]", body.noseShare, body.tailShare, "How much of the length the nose takes: short is blunt");
+        dragShare("Tail [%]", body.tailShare, body.noseShare, "How much of the length the tail takes. What is left is the straight middle");
+    }
     changed |= dragDegrees("Incidence [°]", body.incidence, -90.0, 90.0, "Angle of its length, nose up. In a horizontal stream it is the angle of attack α");
     changed |= dragPoint(body.position, moveSpeed, "centre");
     if (ImGui::TreeNode("Attitude and panels")) {
